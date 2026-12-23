@@ -5,6 +5,8 @@
 #   projmap-exec <project> --check               check every open comment against the code
 #   projmap-exec <project> --map                 draft or refresh .projmap/map.md
 #   projmap-exec <project> --mockup <module>     draw a mock-up (SVG) of a module's plans and comments
+#   projmap-exec <project> --label [picture|module]  explain the pictures: titles, text, callouts
+#   projmap-exec <project> --screens             draw the screen flow (leads: lines in map.md)
 #   projmap-exec --print <project> ...           only print the folder and the prompt (testing)
 #
 # Started through `hyprctl dispatch exec`, whose PATH lacks ~/.local/bin (where claude lives).
@@ -23,6 +25,8 @@ case "$1" in
     --exec) what="comment ${2:?comment id}"; prompt="$(python3 "$core" prompt "$pid" --exec "$2")" ;;
     --check) what="check comments"; prompt="$(python3 "$core" prompt "$pid" --check)" ;;
     --map) what="map"; prompt="$(python3 "$core" prompt "$pid" --map)" ;;
+    --label) what="labels"; prompt="$(python3 "$core" prompt "$pid" --label "${2:-}")" ;;
+    --screens) what="screen flow"; prompt="$(python3 "$core" prompt "$pid" --screens)" ;;
     --mockup) what="mock-up ${2:?module id}"; prompt="$(python3 "$core" prompt "$pid" --mockup "$2")" ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
 esac

@@ -1,14 +1,10 @@
-"""UyanixFlow: VISUALS (the sidebar tab) and the picture viewer over the board.
+"""UyanixFlow: VISUALS (the sidebar tab). A picture clicked here opens on its own screen (projmap_viewer.py).
 
 * **VisualsPanel**: pictures of the selected module, in three tabs: NOW (screenshots of the app as it is, plus
   references and bug shots), PLANNED (mock-ups of a plan) and RULES (pictures marked where a rule applies; for
   an instruction, the screens of the modules it applies to). Add an image (file, paste, drag in), capture the
   phone's screen (adb), re-run the screenshot tests (projmap-capture) or ask Claude for a mock-up. A picture
   older than its module's last code change carries an amber "may be outdated" ribbon.
-* **Viewer**: one picture big, over the board: scroll to zoom, drag to move, ‹ › between pictures, COMPARE
-  (now against its mock-up, or before against after) with a slider, and PIN: click a spot to pin a comment
-  there. Pins show as numbered dots, coral for yours, blue for Claude's.
-
 Images are drawn through GdkPixbuf scaled once and cached (a phone screenshot is ~10 MB unscaled).
 """
 from __future__ import annotations
@@ -22,15 +18,14 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("GdkPixbuf", "2.0")
-import cairo  # noqa: E402
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango  # noqa: E402
 
 import projmap_core as core  # noqa: E402
 from gui import btn, hbox, vbox  # noqa: E402
 from notegraph_view import SegToggle, hexrgb, label, segs  # noqa: E402
-from stats_view import AMBER, BLUE, CORAL, FONT, GREEN, RED, TEXT, TEXT_DIM, _rounded, _text  # noqa: E402
+from stats_view import AMBER, BLUE, RED, TEXT_DIM  # noqa: E402
 
-THUMB_W, THUMB_H = 190, 300
+THUMB = 180                              # default picture width in the gallery, px (the SIZE slider)
 TABS = (("now", "NOW", "How it looks now: screenshots (tests, phone), references and bug shots"),
         ("planned", "PLANNED", "Mock-ups of what a plan or comment would change"),
         ("rules", "RULES", "Pictures marked where a rule applies; for a rule, the screens it applies to"))
@@ -101,6 +96,18 @@ class VisualsPanel(Gtk.Box):
 
         self.tools = vbox(8, "pm-group")    # add pictures (one row), and the tab's own action (another)
         self.append(self.tools)
+        sizes = hbox(8)
+        sizes.append(label("SIZE", "pm-sec"))
+        self.size = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 110, 460, 10)
+        self.size.set_draw_value(False)
+        self.size.set_hexpand(True)
+        self.size.set_value(win.layout.get("_thumb", THUMB))
+        self.size.set_tooltip_text("How big the pictures are here")
+        self.size.connect("value-changed", self._resized)
+        sizes.append(self.size)
+        self.append(sizes)
+        self._size_id = 0
+
         self.status = label("", "hint", wrap=True)
         self.status.set_visible(False)
         self.append(self.status)
@@ -115,6 +122,17 @@ class VisualsPanel(Gtk.Box):
         drop.connect("drop", self._dropped)
         self.add_controller(drop)
         self._set_tab("now")
+
+    def _resized(self, scale) -> None:
+        self.win.layout["_thumb"] = int(scale.get_value())
+        if not self._size_id:                # one rebuild per burst of drag events
+            self._size_id = GLib.timeout_add(120, self._apply_size)
+
+    def _apply_size(self) -> bool:
+        self._size_id = 0
+        self.win.save_layout()
+        self.fill()
+        return False
 
     # -- what is shown ------------------------------------------------------------------ #
     def _set_tab(self, k: str) -> None:
@@ -175,8 +193,8 @@ class VisualsPanel(Gtk.Box):
             sec = vbox(8)
             if len([g for g in groups if g[1]]) > 1:
                 sec.append(label(f"{name.upper()}  ({len(vs)})", "pm-sec"))
-            fb = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, min_children_per_line=2,
-                             max_children_per_line=2, column_spacing=10, row_spacing=12, valign=Gtk.Align.START)
+            fb = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, min_children_per_line=1,
+                             max_children_per_line=8, column_spacing=10, row_spacing=12, valign=Gtk.Align.START)
             for v in vs:
                 fb.append(self._card(r, v, n, captions.get(v["id"])))
                 n += 1
@@ -200,6 +218,11 @@ class VisualsPanel(Gtk.Box):
             return btn(text, css, on_click=fn, tooltip=tip)
 
         if t == core.PROJECT:
+            if self.win.report.visuals:
+                more = b("Explain all with Claude", "Claude Code (in a terminal) writes a title, text and callouts "
+                         "for every picture; yours stay", lambda: self.win.label_pictures(""), "dash-edit")
+                more.set_halign(Gtk.Align.START)
+                self.tools.append(more)
             row = hbox(8)
             lb = label("Every picture in the project. Select a module to add one.", "hint", wrap=True)
             lb.set_hexpand(True)
@@ -239,14 +262,20 @@ class VisualsPanel(Gtk.Box):
                          "and open comments as an SVG, next to the NOW picture", lambda: self.win.mockup(t),
                          "dash-edit"))
         self.tools.append(act)
+        if any(v.get("module", "") == t or str(v.get("module", "")).startswith(t + "/")
+               for v in self.win.report.visuals):
+            more = b("Explain these with Claude", "Claude Code (in a terminal) writes a title, text and callouts "
+                     "for this module's pictures; yours stay", lambda: self.win.label_pictures(t), "dash-edit")
+            more.set_halign(Gtk.Align.START)
+            self.tools.append(more)
 
     def _card(self, r, v: dict, n: int, caption: str | None) -> Gtk.Widget:
         card = vbox(4, "pm-shot")
         over = Gtk.Overlay()
-        pic = Gtk.Picture()
-        pic.set_content_fit(Gtk.ContentFit.CONTAIN)
-        pic.set_size_request(-1, 260)
-        tex = texture(v["path"], THUMB_W * 2, THUMB_H * 2)
+        pic = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True)
+        w = int(self.size.get_value())
+        pic.set_size_request(w, int(w * 1.45))
+        tex = texture(v["path"], w, int(w * 1.45))
         if tex:
             pic.set_paintable(tex)
         over.set_child(pic)
@@ -277,15 +306,16 @@ class VisualsPanel(Gtk.Box):
         click.connect("released", lambda *_a, n=n: self.win.view(self.shown, n))
         over.add_controller(click)
         over.set_cursor_from_name("pointer")
-        over.set_tooltip_text("Open big: zoom, compare, pin comments")
+        over.set_tooltip_text("Open: see it large, with its explanation")
         card.append(over)
         mod = r.map.modules.get(v.get("module", ""))
-        name = v.get("state") or ""
+        name = v.get("title") or v.get("state") or ""
         if mod and v.get("module") != self.target():
             name = f"{mod.name} · {name}"
         cap = label(caption or name, "dash-reading", wrap=True)
         cap.set_lines(2)
         cap.set_ellipsize(Pango.EllipsizeMode.END)
+        cap.set_max_width_chars(18)
         cap.set_tooltip_text(caption or name)
         card.append(cap)
         card.append(label(f"{SOURCE_NAMES.get(v.get('source'), v.get('source', ''))} · {ago(v.get('created', ''))}",
@@ -400,373 +430,3 @@ class VisualsPanel(Gtk.Box):
             except OSError:
                 pass
         proc.wait_async(None, done)
-
-
-# -- the viewer ---------------------------------------------------------------------------- #
-class Viewer(Gtk.Box):
-    """Over the board while open. ``open(list, index)``; Esc or × closes it."""
-
-    def __init__(self, win):
-        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self.add_css_class("pm-viewer")
-        self.win = win
-        self.items: list = []
-        self.index = 0
-        self.compare = False
-        self.pin_mode = False
-        self.split = 0.5
-        self.zoom, self.pan = 1.0, [0.0, 0.0]
-        self._img_rect = (0, 0, 1, 1)
-        self._pending = None             # (x, y) of a pin being written
-        self._drag = None
-
-        bar = hbox(8)
-        self.title = label("", "dash-reading", ellipsize=Pango.EllipsizeMode.END)
-        self.title.set_hexpand(True)
-        bar.append(btn("‹", "dash-icon graph-zoom-btn", on_click=lambda: self.step(-1), tooltip="Previous picture (←)"))
-        bar.append(btn("›", "dash-icon graph-zoom-btn", on_click=lambda: self.step(1), tooltip="Next picture (→)"))
-        bar.append(self.title)
-        self.cmp_seg = SegToggle("COMPARE", "Side by side with a slider: now against its mock-up, or before against "
-                                 "after", lambda b: self._toggle_compare(b))
-        self.pin_seg = SegToggle("PIN", "Click a spot on the picture to pin a comment there",
-                                 lambda b: self._toggle_pin(b))
-        bar.append(segs(self.cmp_seg, self.pin_seg))
-        bar.append(btn("Remove", "graph-chip", on_click=self._remove_ask, tooltip="Delete this picture"))
-        bar.append(btn("×", "dash-icon graph-zoom-btn", on_click=self.close, tooltip="Close (Esc)"))
-        self.append(bar)
-
-        self.area = Gtk.DrawingArea(hexpand=True, vexpand=True)
-        self.area.set_draw_func(lambda _a, cr, w, h: self._draw(cr, w, h))
-        click = Gtk.GestureClick()
-        click.connect("released", self._clicked)
-        drag = Gtk.GestureDrag()
-        drag.connect("drag-begin", self._drag_begin)
-        drag.connect("drag-update", self._drag_update)
-        drag.connect("drag-end", lambda *_: setattr(self, "_drag", None))
-        scroll = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.VERTICAL)
-        scroll.connect("scroll", self._scroll)
-        motion = Gtk.EventControllerMotion()
-        motion.connect("motion", self._motion)
-        for c in (click, drag, scroll, motion):
-            self.area.add_controller(c)
-        self.area.set_has_tooltip(True)
-        self.area.connect("query-tooltip", self._tooltip)
-        self.append(self.area)
-
-        self.foot = hbox(8)              # the picture's facts, or the pin form
-        self.append(self.foot)
-        self.set_visible(False)
-
-    # -- showing ------------------------------------------------------------------------ #
-    @property
-    def v(self) -> dict | None:
-        return self.items[self.index] if self.items else None
-
-    def open(self, items: list, index: int) -> None:
-        self.items, self.index = list(items), max(0, min(index, len(items) - 1))
-        self._reset()
-        self.set_visible(True)
-        self.area.grab_focus()
-
-    def refresh(self) -> None:
-        """After a reload: keep the same picture if it still exists."""
-        if not self.get_visible() or not self.v:
-            return
-        by_id = {x["id"]: x for x in self.win.report.visuals}
-        self.items = [by_id[x["id"]] for x in self.items if x["id"] in by_id]
-        if not self.items:
-            self.close()
-            return
-        self.index = min(self.index, len(self.items) - 1)
-        self._fill_foot()
-        self.area.queue_draw()
-
-    def close(self) -> None:
-        self.set_visible(False)
-        self._pending = None
-
-    def step(self, d: int) -> None:
-        if self.items:
-            self.index = (self.index + d) % len(self.items)
-            self._reset()
-
-    def _reset(self) -> None:
-        self.zoom, self.pan, self.split = 1.0, [0.0, 0.0], 0.5
-        self._pending = None
-        other = counterpart(self.win.report, self.v) if self.v else None
-        self.cmp_seg.set_sensitive(bool(other))
-        if not other and self.compare:
-            self.compare = False
-            self.cmp_seg.set_active(False)
-        v = self.v
-        if v:
-            r = self.win.report
-            mod = r.map.modules.get(v.get("module", ""))
-            self.title.set_text(f"{mod.name if mod else v.get('module')} · {v.get('state', '')}"
-                                f"   ({self.index + 1} of {len(self.items)})")
-        self._fill_foot()
-        self.area.queue_draw()
-
-    def _clear_foot(self) -> None:
-        c = self.foot.get_first_child()
-        while c:
-            n = c.get_next_sibling()
-            self.foot.remove(c)
-            c = n
-
-    def _fill_foot(self) -> None:
-        self._clear_foot()
-        v = self.v
-        if not v:
-            return
-        r = self.win.report
-        if self._pending:
-            self._pin_form()
-            return
-        facts = [core.VISUAL_NAMES.get(v.get("kind"), v.get("kind", "")),
-                 SOURCE_NAMES.get(v.get("source"), v.get("source", "")), ago(v.get("created", ""))]
-        if v.get("commit"):
-            facts.append(f"commit {v['commit']}")
-        if core.is_stale(r.project, r.map, v):
-            facts.append("may be outdated: its code changed after this was taken")
-        if self.compare:
-            o = counterpart(r, v)
-            if o:
-                facts.append(f"left: this · right: {core.VISUAL_NAMES.get(o.get('kind'), '')} {o.get('state', '')}")
-        lb = label("  ·  ".join(x for x in facts if x), "hint", ellipsize=Pango.EllipsizeMode.END)
-        lb.set_hexpand(True)
-        self.foot.append(lb)
-        if v.get("note"):
-            self.foot.append(label(v["note"], "hint", ellipsize=Pango.EllipsizeMode.END))
-        if self.pin_mode:
-            self.foot.append(label("Click a spot to pin a comment there", "hint"))
-
-    def _pin_form(self) -> None:
-        dd = Gtk.DropDown.new_from_strings([core.TYPE_NAMES[t] for t in core.COMMENT_TYPES])
-        dd.set_selected(core.COMMENT_TYPES.index("change"))
-        self.foot.append(dd)
-        entry = Gtk.Entry(hexpand=True, placeholder_text="What about this spot? Enter pins it")
-        self.foot.append(entry)
-
-        def save(*_a):
-            text = entry.get_text().strip()
-            if not text:
-                return
-            x, y = self._pending
-            v = self.v
-            try:
-                c = core.add_comment(self.win.report.project, v["module"], core.COMMENT_TYPES[dd.get_selected()],
-                                     text, "you", pin={"visual": v["id"], "x": x, "y": y})
-            except SystemExit as e:
-                print(e)
-                return
-            self._pending = None
-            self.win.load()
-            self.win.show_comment(c["id"], switch=False)
-            self._fill_foot()
-
-        entry.connect("activate", save)
-        b = btn("Pin it", "dash-edit", on_click=save)
-        b.add_css_class("primary")
-        self.foot.append(b)
-        self.foot.append(btn("Cancel", "graph-chip", on_click=self._cancel_pin))
-        entry.grab_focus()
-
-    def _cancel_pin(self) -> None:
-        self._pending = None
-        self._fill_foot()
-        self.area.queue_draw()
-
-    def _toggle_compare(self, b) -> None:
-        self.compare = b.get_active()
-        self._fill_foot()
-        self.area.queue_draw()
-
-    def _toggle_pin(self, b) -> None:
-        self.pin_mode = b.get_active()
-        self._pending = None
-        self._fill_foot()
-        self.area.set_cursor_from_name("crosshair" if self.pin_mode else None)
-
-    def _remove_ask(self) -> None:
-        self._clear_foot()
-        self.foot.append(label("Delete this picture from the project?", "dash-reading"))
-        yes = btn("Delete", "dash-edit", on_click=self._remove)
-        yes.add_css_class("primary")
-        self.foot.append(yes)
-        self.foot.append(btn("Keep", "graph-chip", on_click=self._fill_foot))
-        yes.grab_focus()
-
-    def _remove(self) -> None:
-        v = self.v
-        if v:
-            core.remove_visual(self.win.report.project, v["id"])
-            self.items.pop(self.index)
-            self.win.load()
-            if not self.items:
-                self.close()
-            else:
-                self.index %= len(self.items)
-                self._reset()
-
-    # -- drawing -------------------------------------------------------------------------- #
-    def _fit(self, pb, w, h):
-        k = min(w / pb.get_width(), h / pb.get_height()) * self.zoom
-        iw, ih = pb.get_width() * k, pb.get_height() * k
-        return (w - iw) / 2 + self.pan[0], (h - ih) / 2 + self.pan[1], iw, ih
-
-    def _draw(self, cr, w, h) -> None:
-        try:
-            self._paint(cr, w, h)
-        except Exception:
-            traceback.print_exc()
-
-    def _paint(self, cr, w, h) -> None:
-        cr.set_source_rgba(0, 0, 0, 0.35)
-        cr.paint()
-        v = self.v
-        if not v:
-            return
-        sf = self.get_scale_factor()
-        big = int(max(w, h) * sf * max(1.0, self.zoom))
-        pb = pixbuf(v["path"], min(big, 3000), min(big, 3000))
-        if not pb:
-            _text(cr, "Can't open this image", w / 2, h / 2, 14, RED, "center")
-            return
-        x, y, iw, ih = self._fit(pb, w, h)
-        self._img_rect = (x, y, iw, ih)
-        other = counterpart(self.win.report, v) if self.compare else None
-        self._blit(cr, pb, x, y, iw, ih, None)
-        if other:
-            opb = pixbuf(other["path"], min(big, 3000), min(big, 3000))
-            if opb:
-                sx = x + iw * self.split
-                self._blit(cr, opb, x, y, iw, ih, (sx, y, x + iw - sx, ih))
-                cr.set_source_rgb(*TEXT[:3])
-                cr.set_line_width(2)
-                cr.move_to(sx, y)
-                cr.line_to(sx, y + ih)
-                cr.stroke()
-                cr.arc(sx, y + ih / 2, 9, 0, 6.2832)
-                cr.fill()
-                _text(cr, "THIS", x + 8, y + 18, 11, TEXT, bold=True)
-                _text(cr, core.VISUAL_NAMES.get(other.get("kind"), "").upper(), x + iw - 8, y + 18, 11, BLUE,
-                      "right", bold=True)
-        # pins
-        for n, c in enumerate(pins_of(self.win.report, v["id"]), 1):
-            px, py = x + c["pin"]["x"] * iw, y + c["pin"]["y"] * ih
-            col = CORAL if c.get("author") == "you" else BLUE
-            done = c.get("status") in ("done", "not_done")
-            cr.arc(px, py, 11, 0, 6.2832)
-            cr.set_source_rgba(*col[:3], 0.45 if done else 0.95)
-            cr.fill_preserve()
-            cr.set_source_rgb(0.08, 0.08, 0.08)
-            cr.set_line_width(1.5)
-            cr.stroke()
-            _text(cr, str(n), px, py + 4, 11, (0.08, 0.08, 0.08), "center", bold=True)
-        if self._pending:
-            px, py = x + self._pending[0] * iw, y + self._pending[1] * ih
-            cr.set_source_rgba(*CORAL[:3], 0.95)
-            cr.set_line_width(2)
-            cr.set_dash([4, 3])
-            cr.arc(px, py, 12, 0, 6.2832)
-            cr.stroke()
-            cr.set_dash([])
-
-    @staticmethod
-    def _blit(cr, pb, x, y, iw, ih, clip) -> None:
-        cr.save()
-        if clip:
-            cr.rectangle(*clip)
-            cr.clip()
-        cr.translate(x, y)
-        cr.scale(iw / pb.get_width(), ih / pb.get_height())
-        Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0)
-        cr.get_source().set_filter(cairo.FILTER_GOOD)
-        cr.paint()
-        cr.restore()
-
-    # -- input ----------------------------------------------------------------------------- #
-    def _frac(self, ex, ey):
-        x, y, iw, ih = self._img_rect
-        if iw <= 0 or ih <= 0 or not (x <= ex <= x + iw and y <= ey <= y + ih):
-            return None
-        return (ex - x) / iw, (ey - y) / ih
-
-    def _pin_at(self, ex, ey):
-        x, y, iw, ih = self._img_rect
-        for c in pins_of(self.win.report, self.v["id"]) if self.v else []:
-            if (x + c["pin"]["x"] * iw - ex) ** 2 + (y + c["pin"]["y"] * ih - ey) ** 2 < 14 ** 2:
-                return c
-        return None
-
-    def _clicked(self, _g, n, ex, ey) -> None:
-        if self._moved:
-            return
-        c = self._pin_at(ex, ey)
-        if c:                            # a pin: its comment, in DETAILS
-            self.win.show_comment(c["id"])
-            return
-        if self.pin_mode:
-            f = self._frac(ex, ey)
-            if f:
-                self._pending = f
-                self._fill_foot()
-                self.area.queue_draw()
-
-    def _drag_begin(self, _g, x, y) -> None:
-        self._moved = False
-        sx = self._img_rect[0] + self._img_rect[2] * self.split
-        if self.compare and abs(x - sx) < 18:
-            self._drag = ("split",)
-        else:
-            self._drag = ("pan", *self.pan)
-
-    def _drag_update(self, _g, dx, dy) -> None:
-        if not self._drag:
-            return
-        if abs(dx) + abs(dy) > 3:
-            self._moved = True
-        if self._drag[0] == "split":
-            ok, sx, _sy = _g.get_start_point()
-            x, _y, iw, _ih = self._img_rect
-            self.split = max(0.0, min(1.0, (sx + dx - x) / max(iw, 1)))
-        elif self.zoom > 1.0:
-            self.pan = [self._drag[1] + dx, self._drag[2] + dy]
-        self.area.queue_draw()
-
-    _moved = False
-
-    def _scroll(self, _c, _dx, dy) -> bool:
-        self.zoom = max(1.0, min(6.0, self.zoom * (1 / 1.15 if dy > 0 else 1.15)))
-        if self.zoom == 1.0:
-            self.pan = [0.0, 0.0]
-        self.area.queue_draw()
-        return True
-
-    def _motion(self, _c, x, y) -> None:
-        self.area.set_cursor_from_name("pointer" if self._pin_at(x, y) else
-                                       "crosshair" if self.pin_mode else "grab" if self.zoom > 1 else None)
-
-    def _tooltip(self, _w, x, y, _kbd, tip) -> bool:
-        c = self._pin_at(x, y)
-        if not c:
-            return False
-        who = "You" if c.get("author") == "you" else "Claude"
-        tip.set_text(f"{who} · {core.TYPE_NAMES.get(c['type'], c['type'])} · "
-                     f"{core.STATE_NAMES.get(c.get('status'), '')}\n{c['text']}")
-        return True
-
-    def key(self, kv) -> bool:
-        if not self.get_visible():
-            return False
-        if kv == Gdk.KEY_Escape:
-            if self._pending:
-                self._cancel_pin()
-            else:
-                self.close()
-            return True
-        if kv in (Gdk.KEY_Left, Gdk.KEY_Right) and not self._pending:
-            self.step(-1 if kv == Gdk.KEY_Left else 1)
-            return True
-        return False

@@ -2,8 +2,10 @@
 """UyanixFlow (SUPER+P): one app project at a time, as a board in five layers, with your comments and
 Claude's pinned to its modules. Data: projmap_core.py (and each project's .projmap/ folder).
 
-* **Adding**: "+ Add app" and "+ Module" open forms in the sidebar (projmap_forms.py; the edits to map.md
-  are projmap_edit.py's).
+* **Screens of its own**: "+ Add app" runs steps over the whole window (projmap_wizard.py); a picture opens
+  over the whole window with its explanation beside it (projmap_viewer.py). "+ Module" is a sidebar form
+  (projmap_forms.py). Edits to map.md are projmap_edit.py's. SCREENS draws the pictures as a flow.
+* **Sizes**: the sidebar is dragged by its edge; A− / A+ (Ctrl+−, Ctrl+=, Ctrl+0) scale the text.
 * **Board**: the modules of one layer (FEATURES | STRUCTURE | RUNTIME | INSTRUCTIONS | PLANS) as boxes,
   arrows for `uses:`. Double-click a box with parts to go in; Alt+← or the trail to come back.
   Boxes can be dragged; where they sit is kept in ~/.local/share/taskbar/projmap-layout.json.
@@ -50,6 +52,8 @@ from stats_view import AMBER, BLUE, CORAL, FONT, GREEN, RED, TEXT, TEXT_DIM, _ro
 import ask_core  # noqa: E402
 import projmap_visuals as vis  # noqa: E402
 import projmap_forms as forms  # noqa: E402
+import projmap_viewer as viewer  # noqa: E402
+import projmap_wizard as wizard  # noqa: E402
 
 APP_ID = os.environ.get("PROJMAP_APP_ID", "dev.taskbar.Projects")
 CSS_PATH = os.path.join(HERE, "style.css")
@@ -68,6 +72,9 @@ NOTE_W, NOTE_H = 226.0, 62.0
 NOTE_IN, NOTE_GAP = 24.0, 14.0            # a comment hangs under its module, indented
 COL_GAP, ROW_GAP = 90.0, 34.0
 ALL = "all"                               # the combined board: every layer as one flow
+SCREENS = "screens"                       # the screen flow: pictures joined by leads: arrows
+SCREENS_HINT = "Each screen's newest picture, and which screen leads to which. Double-click one to open it"
+SCREEN_W, SCREEN_H = 200.0, 390.0
 ALL_HINT = "Every layer as one flow: plans → features → code → what runs, rules at the side. Drag to arrange"
 LANE_GAP = 140.0                          # between ALL's lanes
 LINE_KINDS = (("code", "CODE", "Which code each feature is built in, and what that code runs on", ("built", "runs")),
@@ -264,20 +271,6 @@ def _save_json(path: str, data: dict) -> None:
         traceback.print_exc()
 
 
-class FixedWidth(Gtk.BoxLayout):
-    """A vertical box exactly ``width`` px wide: wrapped labels would otherwise make the sidebar ask for
-    their whole one-line width (a Box measures through its layout manager, so the override is here)."""
-
-    def __init__(self, width: int):
-        super().__init__(orientation=Gtk.Orientation.VERTICAL)
-        self.width = width
-
-    def do_measure(self, widget, orientation, for_size):
-        if orientation == Gtk.Orientation.HORIZONTAL:
-            return self.width, self.width, -1, -1
-        return Gtk.BoxLayout.do_measure(self, widget, orientation, self.width if for_size < 0 else for_size)
-
-
 # -- the board ------------------------------------------------------------------------ #
 class ProjBoard(BoxBoard):
     BOX_W, BOX_H = BOX_W, BOX_H
@@ -292,6 +285,7 @@ class ProjBoard(BoxBoard):
         self.learn = False
         self.flow = False                # ALL's top level: lanes and links between layers
         self.thumbs = False              # PICTURES: the newest screenshot inside each box
+        self.screens = False             # SCREENS: tall boxes with the picture, leads: arrows
         self.kinds: set = set()          # which ALL lines show (LINES)
         self.lanes: list = []            # [(layer, x, y)] lane captions, board units
         self.flow_cache: list = []       # core.flow_links of the shown report
@@ -313,6 +307,8 @@ class ProjBoard(BoxBoard):
     def size(self, i) -> tuple:
         if i in self.notes:
             return NOTE_W, NOTE_H
+        if self.screens:
+            return SCREEN_W, SCREEN_H
         return BOX_W, BOX_H + (LEARN_H if self.learn and self._learn_of(i) else 0)
 
     def _learn_of(self, i) -> bool:
@@ -342,11 +338,13 @@ class ProjBoard(BoxBoard):
         self.queue_draw()
 
     def fit_top(self) -> float:
-        return 104.0 if self.flow else 56.0   # room for the corner (layer, LINES) and the lane titles
+        return 104.0 if self.flow or self.screens else 56.0   # room for the corner (layer, LINES) and the lane titles
 
     def empty_text(self) -> str:
         if not self.report:
             return "Loading…"
+        if self.screens:
+            return "No screens yet. Add pictures in VISUALS, or press “Draw the flow with Claude”."
         if not self.report.map.modules:
             return "No modules yet. Add one with “+ Module”, or press “Draft map with Claude”."
         return "Nothing in this layer yet."
@@ -360,6 +358,9 @@ class ProjBoard(BoxBoard):
         if not r:
             return out
         on = set(self.mods)
+        if self.screens:
+            return [(i, t.id, "leads") for i in self.mods for t in core.leads(r.map, r.map.modules[i])
+                    if t.id in on]
         if self.flow:                    # ALL: the links between layers, filtered by LINES; a hovered or
             focus = {self.hover, self.selected}   # selected box always shows all of its own
             for a, b, kind in self.flow_cache:
@@ -389,7 +390,7 @@ class ProjBoard(BoxBoard):
     def line_colour(self, e) -> tuple:
         if e[2] == "note":
             return YOU if self.notes[e[0]].get("author") == "you" else CLAUDE_C
-        return {"uses": TEXT_DIM, "plan": AMBER, "built": GREEN, "runs": BLUE, "rule": CORAL}.get(e[2], TEXT_DIM)
+        return {"leads": BLUE, "uses": TEXT_DIM, "plan": AMBER, "built": GREEN, "runs": BLUE, "rule": CORAL}.get(e[2], TEXT_DIM)
 
     def line_dash(self, e):
         return (5, 4) if e[2] in ("note", "plan") else (2, 4) if e[2] == "rule" else None
@@ -467,6 +468,8 @@ class ProjBoard(BoxBoard):
         try:
             if i in self.notes:
                 self._draw_note(cr, i, alpha, selected, focused, z)
+            elif self.screens:
+                self._draw_screen(cr, i, alpha, selected, focused, z)
             else:
                 self._draw_module(cr, i, alpha, selected, focused, z)
         except Exception:
@@ -604,6 +607,41 @@ class ProjBoard(BoxBoard):
                 cr.show_text(s)
         self._ungroup(cr, alpha, g)
 
+    def _draw_screen(self, cr, i, alpha, selected, focused, z) -> None:
+        r, st = self.report, self.style
+        m = r.map.modules[i]
+        x, y, w, h = self._rect(i)
+        rad = max(3.0, min(st.rounding, 10.0) * z)
+        g = self._group(cr, x, y, w, h, alpha)
+        _rounded(cr, x, y, w, h, rad)
+        cr.set_source_rgb(*paint.over(st.bg, TEXT, 0.09 if focused else 0.045)[:3])
+        cr.fill_preserve()
+        edge = st.fg if selected else paint.over(st.bg, TEXT, 0.6 if focused else 0.2)
+        cr.set_source_rgb(*edge[:3])
+        cr.set_line_width(1.8 if selected else 1.0)
+        cr.stroke()
+        shots = r.visuals_for(i, "now", deep=False)
+        shot = next((v for v in shots if v.get("kind") == "now"), None)
+        pad, foot = 8 * z, 30 * z
+        aw, ah = w - 2 * pad, h - pad - foot
+        pb = vis.pixbuf(shot["path"], 420, 780) if shot else None
+        if pb:
+            k = min(aw / pb.get_width(), ah / pb.get_height())
+            pw, ph = pb.get_width() * k, pb.get_height() * k
+            cr.save()
+            cr.translate(x + (w - pw) / 2, y + pad + (ah - ph) / 2)
+            cr.scale(k, k)
+            Gdk.cairo_set_source_pixbuf(cr, pb, 0, 0)
+            cr.paint()
+            cr.restore()
+        else:
+            _text(cr, "no picture yet", x + w / 2, y + h / 2, _fs(11) * z, TEXT_DIM, "center")
+        size = _fs(12.5) * z
+        cr.select_font_face(FONT, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        cr.set_font_size(size)
+        _text(cr, _fit_text(cr, m.name, w - 2 * pad), x + w / 2, y + h - 11 * z, size, TEXT, "center", bold=True)
+        self._ungroup(cr, alpha, g)
+
     @staticmethod
     def _wrap(cr, s: str, width: float, n: int) -> list:
         words, lines, cur = (s or "").split(), [], ""
@@ -664,13 +702,13 @@ class Projects(Gtk.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="UyanixFlow")
         self.set_default_size(1500, 900)
+        self.layout = _load_json(LAYOUT)     # before the CSS: it holds the text size
         self._load_css()
         self.projects = core.projects()
-        self.layout = _load_json(LAYOUT)
         self.pid = self.layout.get("_last") if any(p.id == self.layout.get("_last") for p in self.projects) \
             else (self.projects[0].id if self.projects else None)
         self.report: core.Report | None = None
-        self.layer = self.layout.get("_layer") if self.layout.get("_layer") in (ALL, *core.LAYERS) else ALL
+        self.layer = self.layout.get("_layer") if self.layout.get("_layer") in (ALL, SCREENS, *core.LAYERS) else ALL
         self.lines = set(self.layout.get("_lines") or ("code", "plans"))
         self.parent: str | None = None   # the module whose parts are shown (None = the layer's top)
         self.selected: str | None = None
@@ -681,8 +719,10 @@ class Projects(Gtk.ApplicationWindow):
         self._reload_id = 0
         self._confirm: str | None = None
 
+        self.pages = Gtk.Stack(hhomogeneous=False, vhomogeneous=False)   # board, picture, or Add app's steps
+        self.set_child(self.pages)
         root = vbox(0, "dash-page")
-        self.set_child(root)
+        self.pages.add_named(root, "board")
         # header: project, summary, actions
         head = hbox(12, "dash-head")
         self.proj_dd = Gtk.DropDown.new_from_strings([p.name for p in self.projects] or ["(no projects)"])
@@ -721,13 +761,18 @@ class Projects(Gtk.ApplicationWindow):
         head.append(sep)
         self.check_btn.set_valign(Gtk.Align.CENTER)
         head.append(self.check_btn)
-        root.append(head)
+        for glyph, k, tip in (("A−", -1, "Smaller text (Ctrl+−)"), ("A+", 1, "Bigger text (Ctrl+=)")):
+            b = btn(glyph, "dash-edit", on_click=lambda k=k: self.zoom_text(k), tooltip=tip)
+            b.set_valign(Gtk.Align.CENTER)
+            head.append(b)
+        root.append(viewer.scroll_row(head))
 
         # tools: layer switch, trail, comment and learn toggles
         tools = hbox(12, "graph-tools")
         self.layer_segs = {ALL: SegToggle("ALL", ALL_HINT, lambda b: self._layer_toggled(b, ALL))}
         self.layer_segs.update({k: SegToggle(core.LAYER_NAMES[k].split(" ")[0].upper(), core.LAYER_HINT[k],
                                              lambda b, k=k: self._layer_toggled(b, k)) for k in core.LAYERS})
+        self.layer_segs[SCREENS] = SegToggle("SCREENS", SCREENS_HINT, lambda b: self._layer_toggled(b, SCREENS))
         tools.append(segs(*self.layer_segs.values()))
         self.trail = hbox(6)
         self.trail.set_hexpand(True)
@@ -751,12 +796,13 @@ class Projects(Gtk.ApplicationWindow):
                                    lambda b: self._thumbs_toggled(b))
         tools.append(caption("SHOW"))
         tools.append(segs(self.learn_seg, self.thumb_seg))
-        root.append(tools)
+        root.append(viewer.scroll_row(tools))
 
-        body = hbox(0)
+        body = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)   # drag the divider to resize the sidebar
         body.set_vexpand(True)
         root.append(body)
         over = Gtk.Overlay(hexpand=True, vexpand=True)
+        over.set_overflow(Gtk.Overflow.HIDDEN)     # the KEY card never spills over the sidebar
         self.board = ProjBoard(self)
         over.set_child(self.board)
         zoom = hbox(4, "graph-zoom")
@@ -777,17 +823,23 @@ class Projects(Gtk.ApplicationWindow):
         self.where = label("", "hint", ellipsize=Pango.EllipsizeMode.END)
         corner.append(self.where)
         corner.append(self.lines_box)
+        self.flow_btn = btn("Draw the flow with Claude", "dash-edit", on_click=self._draw_flow,
+                            tooltip="Claude Code (in a terminal) reads how the app moves between screens and adds "
+                                    "the arrows, after showing you the list")
+        self.flow_btn.set_halign(Gtk.Align.START)
+        corner.append(self.flow_btn)
         over.add_overlay(corner)
         self.key = self._key_card()
         over.add_overlay(self.key)
-        self.viewer = vis.Viewer(self)
-        for m in ("top", "bottom", "start", "end"):
-            getattr(self.viewer, f"set_margin_{m}")(10)
-        over.add_overlay(self.viewer)
-        body.append(over)
+        self.wizard = wizard.Wizard(self)
+        self.pages.add_named(self.wizard, "wizard")
+        body.set_start_child(over)
+        body.set_shrink_start_child(False)
+        self.viewer = viewer.Viewer(self)
+        self.pages.add_named(self.viewer, "picture")
 
         side = vbox(10, "dash-right")
-        lay = FixedWidth(SIDE_W)
+        lay = viewer.SideWidth(self.layout.get("_side", SIDE_W))
         lay.set_spacing(10)
         side.set_layout_manager(lay)
         side.set_hexpand(False)          # its text boxes expand; that must not spread to the sidebar
@@ -820,12 +872,13 @@ class Projects(Gtk.ApplicationWindow):
         self.save_row.set_visible(False)
         chat_box.append(self.save_row)
         self.side_stack.add_named(chat_box, "claude")
-        self.add_form = forms.AddAppForm(self)
-        self.side_stack.add_named(self.add_form, "add")
-        self.module_form = forms.ModuleForm(self)
+        self.module_form = forms.ModuleForm(self, on_saved=self.module_saved, on_close=self.close_form)
         self.side_stack.add_named(self.module_form, "module")
         side.append(self.side_stack)
-        body.append(side)
+        body.set_end_child(side)
+        body.set_resize_end_child(False)
+        body.set_shrink_end_child(False)
+        body.connect("notify::position", lambda *_: self.width_dragged(body, side, "_side", lay))
         self._orig_changed = self.ask._changed
         self.ask.chat.on_change = self._chat_changed
 
@@ -869,19 +922,82 @@ class Projects(Gtk.ApplicationWindow):
              border: 1px solid alpha(currentColor, 0.10); }
 dropdown.pm-project > button { font-size: 15px; font-weight: bold; padding: 6px 12px; }
 .dash-page flowboxchild button.graph-chip { color: inherit; }
-.pm-viewer { padding: 10px; border-radius: 10px; background: #0b0b0b;
-             border: 1px solid alpha(currentColor, 0.18); }
+.pm-viewer { padding: 10px; background: #0b0b0b; }
 .pm-ribbon { margin: 6px; padding: 2px 7px; border-radius: 6px; font-size: 11px; background: alpha(black, 0.65); }
 .pm-shot { padding: 6px; border-radius: 8px; background: alpha(currentColor, 0.03); }
 .pm-shot picture { border-radius: 6px; background: alpha(currentColor, 0.04); }
 .pm-bad { color: #ff7b72; }
 .pm-warn { color: #e3b341; font-size: 12px; }
+.pm-notes { border-left: 1px solid alpha(currentColor, 0.12); }
+.pm-callout { padding: 7px 9px; border-radius: 8px; background: alpha(currentColor, 0.035); }
+.pm-callout.pm-on { background: alpha(#3fbf50, 0.18); }
+.pm-num { min-width: 22px; min-height: 22px; border-radius: 11px; background: #3fbf50; color: #0b0b0b;
+          font-size: 12px; font-weight: bold; }
+button.pm-thumb { padding: 4px; min-width: 110px; }
+button.pm-thumb.pm-on { box-shadow: inset 0 0 0 2px #3fbf50; }
+.pm-wizard { padding: 14px 18px; }
+.pm-big { font-size: 16px; font-weight: bold; }
+.pm-step { font-size: 12px; opacity: 0.45; }
+.pm-step.pm-on { opacity: 1; font-weight: bold; }
+button.pm-choice { padding: 12px 14px; border-radius: 10px; background: alpha(currentColor, 0.04);
+                   border: 1px solid alpha(currentColor, 0.12); }
+button.pm-choice:hover { background: alpha(currentColor, 0.09); }
+button.pm-choice.pm-on { border-color: #3fbf50; box-shadow: inset 0 0 0 1px #3fbf50; }
+.pm-col { font-size: 11px; letter-spacing: 1px; font-weight: bold; }
+.pm-col-features { color: #3fbf50; }
+.pm-col-structure { color: #7db0ff; }
+.pm-col-runtime { color: #e3b341; }
+.pm-col-instructions { color: #f79a63; }
 """
-            prov.load_from_string(css)
+            self._css, self._css_provider = css, prov
+            self._css_fixed = ".pm-legend label { font-size: 11px; }\n"   # it sits over the board's buttons
+            self._apply_text_size()
             Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), prov,
                                                       Gtk.STYLE_PROVIDER_PRIORITY_USER)
         except (GLib.Error, OSError):
             traceback.print_exc()
+
+    def _apply_text_size(self) -> None:
+        k = self.layout.get("_text", 1.0)
+        self._css_provider.load_from_string(re.sub(
+            r"font-size:\s*([\d.]+)px", lambda m: f"font-size: {float(m[1]) * k:.1f}px", self._css)
+            + self._css_fixed)
+
+    def zoom_text(self, step: int) -> None:
+        """Bigger or smaller text in the panels and screens (0 = back to normal)."""
+        now = self.layout.get("_text", 1.0)
+        self.layout["_text"] = 1.0 if not step else round(min(1.6, max(0.8, now + 0.1 * step)), 1)
+        self.save_layout()
+        self._apply_text_size()
+
+    # -- pages and sizes ------------------------------------------------------------------ #
+    def show_page(self, name: str) -> None:
+        self.pages.set_visible_child_name(name)
+
+    def save_layout(self) -> None:
+        _save_json(LAYOUT, self.layout)
+
+    def width_dragged(self, paned, side, key: str, lay) -> None:
+        """Remember a column's width once the divider has been dragged."""
+        if not paned.get_property("position-set"):
+            return
+        ids = self.__dict__.setdefault("_width_ids", {})
+        if key in ids:
+            GLib.source_remove(ids[key])
+
+        def keep():
+            ids.pop(key, None)
+            w = side.get_width()
+            if w > 0:
+                lay.width = self.layout[key] = w
+                self.save_layout()
+            return False
+        ids[key] = GLib.timeout_add(300, keep)
+
+    def label_pictures(self, what: str) -> None:
+        """Claude Code explains one picture, a module's, or ('') all of them."""
+        self.viewer.flush()
+        launch(self.pid, "--label", *([what] if what else []))
 
     # -- loading ------------------------------------------------------------------------- #
     @property
@@ -944,6 +1060,7 @@ dropdown.pm-project > button { font-size: 15px; font-weight: bold; padding: 6px 
         self.draw_level()
         self.fill_details()
         self.viewer.refresh()
+        self.wizard.refresh()
 
     def _watch(self, p: core.Project) -> None:
         """Reload when Claude (or you) changes the map, comments or activity."""
@@ -983,7 +1100,11 @@ dropdown.pm-project > button { font-size: 15px; font-weight: bold; padding: 6px 
             return
         m = r.map
         flow = self.layer == ALL and not self.parent
-        if self.parent:
+        screens = self.layer == SCREENS
+        self.flow_btn.set_visible(screens)
+        if screens:
+            mods = core.screens(m, r.visuals)
+        elif self.parent:
             mods = [x.id for x in m.modules[self.parent].children]
         elif flow:
             mods = [x.id for k in core.FLOW_ORDER for x in m.layers[k]]
@@ -991,7 +1112,7 @@ dropdown.pm-project > button { font-size: 15px; font-weight: bold; padding: 6px 
             mods = [x.id for x in m.layers[self.layer]]
         on = set(mods)
         notes = []
-        if self.show_notes != "off":
+        if self.show_notes != "off" and not screens:
             for c in r.comments:
                 if c.get("target") in on and (self.show_notes == "all" or
                                               c.get("status") in ("open", "discussed", "partly")):
@@ -1003,12 +1124,13 @@ dropdown.pm-project > button { font-size: 15px; font-weight: bold; padding: 6px 
             pos[i] = tuple(saved[i]) if i in saved else defaults[i]
         self.board.learn = self.learn_seg._active
         self.board.flow = flow
+        self.board.screens = screens
         self.board.kinds = {k for key, _t, _tip, ks in LINE_KINDS if key in self.lines for k in ks}
         self.board.lanes = self._lanes if flow else []
         self.lines_box.set_visible(flow)
         self.key_lines.set_visible(flow)
-        name = "ALL LAYERS" if self.layer == ALL else core.LAYER_NAMES[self.layer].upper()
-        hint = ALL_HINT if self.layer == ALL else core.LAYER_HINT[self.layer]
+        name, hint = {ALL: ("ALL LAYERS", ALL_HINT), SCREENS: ("SCREENS", SCREENS_HINT)}.get(
+            self.layer) or (core.LAYER_NAMES[self.layer].upper(), core.LAYER_HINT[self.layer])
         if self.parent:
             name, hint = m.modules[self.parent].name.upper(), f"the parts inside {m.modules[self.parent].name}"
         self.where.set_markup(f"<b>{esc(name)}</b>   {esc(hint)}")
@@ -1023,6 +1145,8 @@ dropdown.pm-project > button { font-size: 15px; font-weight: bold; padding: 6px 
         m = r.map
         if self.layer == ALL and not self.parent:
             return self._arrange_flow(mods, notes)
+        if self.layer == SCREENS:
+            return self._arrange_screens(mods)
         col: dict = {}
         if self.layer == "plans" and not self.parent:
             order = {s: n for n, s in enumerate(core.PLAN_STATES)}
@@ -1066,6 +1190,23 @@ dropdown.pm-project > button { font-size: 15px; font-weight: bold; padding: 6px 
                                                                  m.modules[target].get("study")) else 0)
             for n, c in enumerate(cs):
                 out[CMT + c["id"]] = (tx + NOTE_IN, ty + h + NOTE_GAP + n * (NOTE_H + NOTE_GAP))
+        return out
+
+    def _arrange_screens(self, mods: list) -> dict:
+        """Linked screens left to right in the order you reach them; the unlinked ones in rows below."""
+        m = self.report.map
+        on = set(mods)
+        to = {i: [t.id for t in core.leads(m, m.modules[i]) if t.id in on] for i in mods}
+        linked = [i for i in mods if to[i] or any(i in v for v in to.values())]
+        col = layered(linked, to)
+        out, rows = {}, {}
+        sx, sy = SCREEN_W + COL_GAP, SCREEN_H + ROW_GAP
+        for i in linked:
+            out[i] = (col[i] * sx, rows.get(col[i], 0) * sy)
+            rows[col[i]] = rows.get(col[i], 0) + 1
+        top = max(rows.values(), default=0) * sy
+        for n, i in enumerate(x for x in mods if x not in out):
+            out[i] = ((n % 6) * (SCREEN_W + ROW_GAP), top + (n // 6) * sy)
         return out
 
     def _box_h(self, mid: str) -> float:
@@ -1164,6 +1305,11 @@ dropdown.pm-project > button { font-size: 15px; font-weight: bold; padding: 6px 
 
     def opened(self, i) -> None:
         r = self.report
+        if self.layer == SCREENS:
+            shots = r.visuals_for(i, "now", deep=False) if i else []
+            if shots:
+                self.view(shots, 0)
+            return
         if i and i in r.map.modules and r.map.modules[i].children:
             self.selected = i
             self.go(i)
@@ -1173,6 +1319,11 @@ dropdown.pm-project > button { font-size: 15px; font-weight: bold; padding: 6px 
         """From a chip in DETAILS: show the module's level and select it."""
         m = self.report.map.modules.get(mid)
         if not m:
+            return
+        if self.layer == SCREENS and mid in core.screens(self.report.map, self.report.visuals):
+            self.selected = mid
+            self.draw_level()
+            self.fill_details()
             return
         if m.layer != self.layer and self.layer != ALL:
             self.layer = m.layer
@@ -1595,15 +1746,17 @@ dropdown.pm-project > button { font-size: 15px; font-weight: bold; padding: 6px 
         self._open_side("details")
 
     def _add_app(self) -> None:
-        self._show_form("add")
-        self.add_form.build()
+        self.viewer.close()
+        if self.side_stack.get_visible_child_name() == "module":
+            self.close_form()
+        self.wizard.start()
 
     def _add_module(self, parent: str | None = None) -> None:
         if not self.report:
             return
         self._show_form("module")
         self.module_form.build(parent=parent or self.parent,
-                               layer=None if self.layer == ALL else self.layer)
+                               layer=None if self.layer in (ALL, SCREENS) else self.layer)
 
     def _edit_module(self, mid: str) -> None:
         self._show_form("module")
@@ -1618,7 +1771,7 @@ dropdown.pm-project > button { font-size: 15px; font-weight: bold; padding: 6px 
                 text += " The screenshot tests use it."
             col = vbox(6)
             col.append(label(text, "pm-warn", wrap=True))
-            row.append(btn("Delete", "graph-chip", on_click=lambda: self._delete_module(m.id)))
+            row.append(btn("Delete", "graph-chip", on_click=lambda: self.delete_module(m.id)))
             row.append(btn("Keep", "graph-chip", on_click=lambda: self._ask_remove(None)))
             col.append(row)
             box.append(col)
@@ -1646,16 +1799,19 @@ dropdown.pm-project > button { font-size: 15px; font-weight: bold; padding: 6px 
         _save_json(LAYOUT, self.layout)
 
     def module_saved(self, mid: str, moved: dict, editing: bool) -> None:
+        self.after_edit(mid, moved)
+        if editing:
+            self.close_form()
+
+    def after_edit(self, mid: str, moved: dict) -> None:
         self._move_layout(moved)
         if self.parent:
             self.parent = moved.get(self.parent, self.parent)
         self.selected = mid
         self.load()
         self.select_module(mid)
-        if editing:
-            self.close_form()
 
-    def _delete_module(self, mid: str) -> None:
+    def delete_module(self, mid: str) -> None:
         up = self.report.map.modules[mid].parent
         try:
             moved = edit.delete_module(self.report.project, mid)
@@ -1696,9 +1852,6 @@ dropdown.pm-project > button { font-size: 15px; font-weight: bold; padding: 6px 
         self._refresh_projects(p.id)
         if mode == "claude":
             launch(p.id, "--map")
-            self.close_form()
-        else:
-            self._add_module()
 
     def waiting_for_claude(self) -> bool:
         return self.pid in self.layout.get("_hand", [])
@@ -1913,6 +2066,9 @@ dropdown.pm-project > button { font-size: 15px; font-weight: bold; padding: 6px 
     def _check(self) -> None:
         launch(self.pid, "--check")
 
+    def _draw_flow(self) -> None:
+        launch(self.pid, "--screens")
+
     def _draft_map(self) -> None:
         launch(self.pid, "--map")
 
@@ -1945,7 +2101,7 @@ dropdown.pm-project > button { font-size: 15px; font-weight: bold; padding: 6px 
         self.layer, self.parent = k, None
         self.layout["_layer"] = k
         _save_json(LAYOUT, self.layout)
-        if k != ALL and self.selected and self.selected in self.report.map.modules and \
+        if k not in (ALL, SCREENS) and self.selected and self.selected in self.report.map.modules and \
                 self.report.map.modules[self.selected].layer != k:
             self.selected = None
             self.fill_details()
@@ -2046,16 +2202,27 @@ dropdown.pm-project > button { font-size: 15px; font-weight: bold; padding: 6px 
         if getattr(self, "_listing", False) or n >= len(self.projects) or self.projects[n].id == self.pid:
             return
         self._switch(self.projects[n].id)
-        if self.side_stack.get_visible_child_name() in ("add", "module"):
+        if self.side_stack.get_visible_child_name() == "module":
             self.close_form()
 
     def _key(self, _c, kv, _code, state) -> bool:
-        if self.viewer.key(kv):
+        if state & Gdk.ModifierType.CONTROL_MASK:
+            step = {Gdk.KEY_minus: -1, Gdk.KEY_KP_Subtract: -1, Gdk.KEY_equal: 1, Gdk.KEY_plus: 1,
+                    Gdk.KEY_KP_Add: 1, Gdk.KEY_0: 0, Gdk.KEY_KP_0: 0}.get(kv)
+            if step is not None:
+                self.zoom_text(step)
+                return True
+        if self.viewer.key(kv, isinstance(self.get_focus(), (Gtk.Text, Gtk.TextView))):
             return True
+        page = self.pages.get_visible_child_name()
+        if page == "wizard":
+            return self.wizard.key(kv == Gdk.KEY_Escape)
+        if page != "board":
+            return False
         alt = state & Gdk.ModifierType.ALT_MASK
         if alt and kv == Gdk.KEY_Left:
             return self.up()
-        if kv == Gdk.KEY_Escape and self.side_stack.get_visible_child_name() in ("add", "module"):
+        if kv == Gdk.KEY_Escape and self.side_stack.get_visible_child_name() == "module":
             self.close_form()
             return True
         if kv == Gdk.KEY_Escape and self.selected:

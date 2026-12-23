@@ -2,11 +2,11 @@
 
 **SUPER+D**: a GTK4 desktop dashboard for Hyprland. It brings your tasks, Pomodoro timer, daily routine, focus statistics, Claude usage, system health and your Obsidian vault together on one screen.
 
-![Dashboard overview](docs/screenshots/overview.png)
+![Dashboard overview](docs/screenshots/overview.jpg)
 
 <p align="center">
-  <img src="docs/screenshots/overview-cyberpunk.png" width="49%" alt="Overview in the Cyberpunk look">
-  <img src="docs/screenshots/overview-daylight.png" width="49%" alt="Overview in the Daylight look">
+  <img src="docs/screenshots/overview-cyberpunk.jpg" width="49%" alt="Overview in the Cyberpunk look">
+  <img src="docs/screenshots/overview-daylight.jpg" width="49%" alt="Overview in the Daylight look">
 </p>
 
 *Part of [uyanArch](https://github.com/hanzoolo/uyanArch), a hand-built Arch Linux + Hyprland desktop. Every screenshot uses demo data. The colours follow whichever look is active (15 themes, from [uyanArch-settings](https://github.com/hanzoolo/uyanArch-settings)).*
@@ -23,16 +23,16 @@ I wanted my tasks, Pomodoro timer and daily routine in one place, with one way i
 | **Tasks & Pomodoro** | Assignments and to-dos with deadlines, colour-coded urgency and checklists, plus the Pomodoro timer in the same place |
 | **Routine & stats** | Daily routine items with "done when" targets and per-weekday timers; Routine, Focus, Tasks and Claude statistics |
 | **Note graph** | Your Obsidian vault as a live graph with link health (broken links, orphans, stale notes), a board layout and a local view |
-| **Projects window** (SUPER+P) | Your app projects as a board in layers, with comments pinned to modules |
+| **UyanixFlow** (SUPER+P) | Your app projects as a board in layers, with comments pinned to modules |
 | **System map** | Every tool on the machine as boxes with features, live status and connections, read from Markdown notes. Includes a flow view of what needs what |
 
 <p align="center">
-  <img src="docs/screenshots/tasks-pomodoro.png" width="49%" alt="Tasks and Pomodoro">
-  <img src="docs/screenshots/routine-stats.png" width="49%" alt="Routine and stats">
+  <img src="docs/screenshots/tasks-pomodoro.jpg" width="49%" alt="Tasks and Pomodoro">
+  <img src="docs/screenshots/routine-stats.jpg" width="49%" alt="Routine and stats">
 </p>
 <p align="center">
-  <img src="docs/screenshots/note-graph.png" width="49%" alt="Note graph">
-  <img src="docs/screenshots/system-map.png" width="49%" alt="System map">
+  <img src="docs/screenshots/note-graph.jpg" width="49%" alt="Note graph">
+  <img src="docs/screenshots/system-map.jpg" width="49%" alt="System map">
 </p>
 
 ## Features

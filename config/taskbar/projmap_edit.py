@@ -45,6 +45,34 @@ files by hand; use the commands below. `.projmap/` points at the docs and never 
 """
 
 
+# What a new app can start with: (title, hint, [(layer, name, text, keys)]). Every text is marked
+# "Example:" so it reads as a placeholder and Claude may replace it.
+TEMPLATES = {
+    "phone": ("Phone app", "A home screen, adding and viewing things, saved on the phone", [
+        ("features", "Home", "the first screen: the list of your things", {"leads": "Add item, Details"}),
+        ("features", "Add item", "a form to create one", {"learn": "Forms check input before saving it."}),
+        ("features", "Details", "one item, with edit and delete", {}),
+        ("structure", "Screens", "one file per screen", {"files": "lib/screens/"}),
+        ("structure", "Data", "reading and writing what is saved", {"files": "lib/data/"}),
+        ("runtime", "Local database", "where the items are kept on the phone", {}),
+        ("plans", "First version", "home list and add form working", {"status": "pending", "module": "Home"})]),
+    "web": ("Website", "Pages in the browser, a server and a database", [
+        ("features", "Home page", "what a visitor sees first", {"leads": "Sign in"}),
+        ("features", "Sign in", "who the visitor is", {}),
+        ("structure", "Frontend", "the pages the browser shows", {"files": "web/"}),
+        ("structure", "Backend", "the server that answers the pages", {"files": "server/", "uses": "Frontend"}),
+        ("runtime", "Database", "what the server remembers", {}),
+        ("plans", "First version", "the home page online", {"status": "pending", "module": "Home page"})]),
+    "desktop": ("Desktop tool", "A window on your computer that works on your files", [
+        ("features", "Main window", "what you see when it opens", {}),
+        ("features", "Open a file", "choose what to work on", {}),
+        ("structure", "Window code", "buttons and layout", {"files": "ui/"}),
+        ("structure", "Core", "the work itself, without the window", {"files": "core/"}),
+        ("runtime", "Settings file", "remembers choices between runs", {}),
+        ("plans", "First version", "open one file and show it", {"status": "pending", "module": "Open a file"})]),
+}
+
+
 # -- projects ------------------------------------------------------------------ #
 def _listed(path: str):
     real = os.path.realpath(path)
@@ -55,9 +83,8 @@ def new_app_path(name: str) -> str:
     return os.path.join(NEW_ROOT, core.slug(name))
 
 
-def add_app(name: str, folder: str = "", new: bool = False, claude_md: bool = True) -> core.Project:
-    """List an app in UyanixFlow. ``new`` makes its folder (with git init) under NEW_ROOT; otherwise
-    ``folder`` must exist. Writes a starter map if there is none. Raises SystemExit with a readable reason."""
+def check_app(name: str, folder: str = "", new: bool = False) -> str:
+    """The folder an app would use, or SystemExit saying why not. Makes nothing."""
     name = " ".join(name.split())
     if new:
         if not re.search(r"[A-Za-z0-9]", name):
@@ -76,6 +103,15 @@ def add_app(name: str, folder: str = "", new: bool = False, claude_md: bool = Tr
     have = _listed(folder)
     if have:
         raise SystemExit(f"That folder is already in the list, as {have.name}.")
+    return folder
+
+
+def add_app(name: str, folder: str = "", new: bool = False, claude_md: bool = True,
+            template: str = "") -> core.Project:
+    """List an app in UyanixFlow. ``new`` makes its folder (with git init) under NEW_ROOT; otherwise
+    ``folder`` must exist. Writes a starter map if there is none; a new app can start from a ``template``."""
+    folder = check_app(name, folder, new)
+    name = " ".join(name.split())
     pid = core.slug(os.path.basename(folder))
     taken, n = {p.id for p in core.projects()}, 2
     base = pid
@@ -91,6 +127,9 @@ def add_app(name: str, folder: str = "", new: bool = False, claude_md: bool = Tr
             _write(p.file("map.md"), STARTER_MAP.format(name=p.name, summary=""))
         if claude_md:
             tell_claude(p)
+        if new and template in TEMPLATES:
+            for layer, mod, text, keys in TEMPLATES[template][2]:
+                add_module(p, layer, mod, "Example: " + text, keys)
     except (OSError, subprocess.SubprocessError) as e:
         raise SystemExit(f"Couldn't set it up: {e}")
     return p
@@ -263,13 +302,13 @@ def _rewrite_refs(lines: list, m: core.Map, names: dict, skip: set) -> None:
     owned = [(mod, _owned(lines, mod)) for mod in m.modules.values() if mod.id not in skip]   # before blanking
     for mod, rows in owned:
         for j, key in rows:
-            if key not in ("uses", "module") or lines[j] is None:
+            if key not in core.REFS or lines[j] is None:
                 continue
             lead = lines[j][:lines[j].index(":") + 1]
             items = [x.strip() for x in lines[j][len(lead):].split(",") if x.strip()]
             out, changed = [], False
             for it in items:
-                t = core.find(m, it, mod.layer if key == "uses" else None)
+                t = core.find(m, it, None if key == "module" else mod.layer)
                 if t and t.id in names:
                     changed = True
                     if names[t.id]:

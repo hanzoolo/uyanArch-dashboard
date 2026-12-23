@@ -1,26 +1,18 @@
-"""UyanixFlow: the sidebar forms for adding an app and for adding or editing a module by hand.
+"""UyanixFlow: the form for adding or editing a module by hand (in the sidebar, and in step 3 of Add app).
 
-They are their own stack pages, so a reload of the board (Claude writing .projmap/ files) never wipes what
+It is its own page, so a reload of the board (Claude writing .projmap/ files) never wipes what
 is being typed. The data work is projmap_edit.py's; its SystemExit messages show under the buttons.
 """
 from __future__ import annotations
 
-import os
 import traceback
 
-from gi.repository import Gio, GLib, Gtk, Pango
+from gi.repository import Gtk
 
 import projmap_core as core
 import projmap_edit as edit
 from gui import btn, hbox, vbox
-from notegraph_view import SegToggle, label, segs
-
-MODES = (("me", "I'll add the modules", "A form opens here: type the parts of the app yourself."),
-         ("claude", "Claude Code maps it", "A terminal opens. Claude reads the code, or asks about your idea if "
-                                           "there is none yet, then writes the map."),
-         ("both", "Me, then Claude", "You type what you have in mind, then press Hand to Claude. It keeps your "
-                                     "words, fills in the rest and shows its plan first."))
-
+from notegraph_view import label
 
 def _clear(box) -> None:
     c = box.get_first_child()
@@ -74,106 +66,15 @@ class _Form(Gtk.ScrolledWindow):
         self.box.append(self.msg)
 
 
-class AddAppForm(_Form):
-    def build(self) -> None:
-        _clear(self.box)
-        self._head("UYANIXFLOW", "Add an app")
-        self.new = False
-        self.src = {False: SegToggle("EXISTING FOLDER", "An app you already have", lambda b: self._source(False)),
-                    True: SegToggle("NEW APP", "An app you haven't started: makes its folder",
-                                    lambda b: self._source(True))}
-        self.box.append(segs(*self.src.values()))
-
-        row = hbox(6)
-        self.folder = self._entry(placeholder="~/AndroidStudio/PROJECT/MyApp", on_enter=self._add)
-        row.append(self.folder)
-        row.append(btn("Choose…", "dash-edit", on_click=self._choose, tooltip="Pick the folder"))
-        self.folder_field = self._field(self.box, "FOLDER", row)
-        self.name = self._entry(on_enter=self._add)
-        self.name.connect("changed", lambda *_: self._preview())
-        self._field(self.box, "NAME", self.name)
-        self.where = label("", "hint", wrap=True)
-        self.box.append(self.where)
-
-        modes = vbox(8, "pm-group")
-        modes.append(label("WHO BUILDS THE MAP", "pm-sec"))
-        self.modes = {}
-        first = None
-        for key, title, hint in MODES:
-            c = Gtk.CheckButton(label=title)
-            if first:
-                c.set_group(first)
-            first = first or c
-            self.modes[key] = c
-            modes.append(c)
-            h = label(hint, "hint", wrap=True)
-            h.set_margin_start(28)
-            modes.append(h)
-        self.modes["both"].set_active(True)
-        self.box.append(modes)
-
-        self.claude_md = Gtk.CheckButton(label="Tell Claude Code about the board", active=True)
-        self.box.append(self.claude_md)
-        self.box.append(label("Adds a short section to the app's CLAUDE.md, so Claude keeps the board up to date.",
-                              "hint", wrap=True))
-        acts = hbox(8)
-        acts.set_halign(Gtk.Align.END)
-        acts.append(btn("Cancel", "graph-chip", on_click=self.win.close_form))
-        go = btn("Add app", "dash-edit", on_click=self._add)
-        go.add_css_class("primary")
-        acts.append(go)
-        self.box.append(acts)
-        self._message()
-        self._source(False)
-
-    def _source(self, new: bool) -> None:
-        self.new = new
-        for k, s in self.src.items():
-            s.set_active(k == new)
-        self.folder_field.set_visible(not new)
-        self.name.set_placeholder_text("Name of the new app" if new else "Optional: the folder's name is used")
-        self.say("")
-        self._preview()
-        if new:
-            self.name.grab_focus()
-        else:
-            self.folder.grab_focus()
-
-    def _preview(self) -> None:
-        name = self.name.get_text().strip()
-        self.where.set_visible(self.new)
-        where = edit.new_app_path(name) if name else os.path.join(edit.NEW_ROOT, "…")
-        self.where.set_text(f"Makes {where.replace(os.path.expanduser('~'), '~')} (a local git repo, nothing on "
-                            "GitHub)")
-
-    def _choose(self) -> None:
-        dialog = Gtk.FileDialog(title="The app's folder")
-
-        def done(d, res):
-            try:
-                f = d.select_folder_finish(res)
-            except GLib.Error:
-                return                              # closed without choosing
-            if f and f.get_path():
-                self.folder.set_text(f.get_path())
-        dialog.select_folder(self.win, None, done)
-
-    def _add(self) -> None:
-        mode = next(k for k, c in self.modes.items() if c.get_active())
-        try:
-            p = edit.add_app(self.name.get_text(), self.folder.get_text(), self.new, self.claude_md.get_active())
-        except SystemExit as e:
-            self.say(str(e), True)
-            return
-        except Exception as e:
-            traceback.print_exc()
-            self.say(f"Couldn't add it: {e}", True)
-            return
-        self.win.app_added(p, mode)
-
-
 class ModuleForm(_Form):
-    """``mid`` edits that module; else adds one (a part of ``parent``, or to a layer picked here)."""
+    """``mid`` edits that module; else adds one (a part of ``parent``, or to a layer picked here).
+    Who holds the form says what follows: ``on_saved(mid, moved, editing)``, ``on_close()``, and
+    ``on_delete(mid)`` to offer Delete while editing."""
+
+    def __init__(self, win, on_saved, on_close, on_delete=None):
+        super().__init__(win)
+        self.on_saved, self.on_close, self.on_delete = on_saved, on_close, on_delete
+        self.mid = self.parent = None
 
     def build(self, mid: str | None = None, parent: str | None = None, layer: str | None = None) -> None:
         _clear(self.box)
@@ -232,6 +133,7 @@ class ModuleForm(_Form):
         self.status_dd.set_selected(statuses.index(now))
         self.rows["status"] = self._field(more, "STATUS", self.status_dd)
         key("module", "WHICH MODULE", "Names, with commas", "What a plan changes, or where a rule applies.")
+        key("leads", "LEADS TO", "Screens you can go to from here, with commas", "Draws the arrows in SCREENS.")
         key("uses", "NEEDS", "Names, with commas")
         self.names_hint = label("", "hint", wrap=True)
         self.rows["uses"].append(self.names_hint)
@@ -247,14 +149,17 @@ class ModuleForm(_Form):
 
         acts = hbox(8)
         acts.set_halign(Gtk.Align.END)
-        acts.append(btn("Close", "graph-chip", on_click=self.win.close_form))
+        if mod and self.on_delete:
+            self._delete_button(acts)
+        acts.append(btn("Cancel" if mod else "Close" if not self.on_delete else "Clear", "graph-chip",
+                        on_click=self.on_close))
         go = btn("Save" if mod else "Add", "dash-edit", on_click=self._save)
         go.add_css_class("primary")
         acts.append(go)
         self.box.append(acts)
         self._message()
 
-        if not mod and self.win.waiting_for_claude():
+        if not mod and not self.on_delete and self.win.waiting_for_claude():
             g = vbox(8, "pm-group")
             g.append(label("THEN CLAUDE", "pm-sec"))
             g.append(label("Add what you have in mind, then hand it over. Claude keeps your words, fills in the "
@@ -266,6 +171,18 @@ class ModuleForm(_Form):
         self._show_for_layer()
         self.name.grab_focus()
 
+    def _delete_button(self, row) -> None:
+        def ask(b):
+            if b.get_label() == "Delete":
+                parts = sum(1 for i in self.win.report.map.modules if i.startswith(self.mid + "/"))
+                b.set_label(f"Really delete it{f' and {parts} parts' if parts else ''}?")
+            else:
+                self.on_delete(self.mid)
+        b = Gtk.Button(label="Delete", tooltip_text="Take it off the map (asks once)")
+        b.add_css_class("graph-chip")
+        b.connect("clicked", ask)
+        row.append(b)
+
     def _layer_picked(self, dd, _p) -> None:
         self.layer = core.LAYERS[dd.get_selected()]
         self._show_for_layer()
@@ -275,6 +192,7 @@ class ModuleForm(_Form):
             self.layer_hint.set_text(core.LAYER_HINT[self.layer])
         self.rows["status"].set_visible(self.layer == "plans")
         self.rows["module"].set_visible(self.layer in ("plans", "instructions"))
+        self.rows["leads"].set_visible(self.layer == "features")
         m = self.win.report.map
         names = [x.name for x in m.modules.values() if x.layer == self.layer and x.id != self.mid]
         self.names_hint.set_text("In this layer: " + ", ".join(names[:14]) + ("…" if len(names) > 14 else "")
@@ -286,6 +204,8 @@ class ModuleForm(_Form):
         keys = {k: e.get_text().strip() for k, e in self.keys.items()}
         if self.layer not in ("plans", "instructions"):
             keys.pop("module")                  # a hidden field leaves what is in the file alone
+        if self.layer != "features":
+            keys.pop("leads")
         if self.layer == "plans":
             keys["status"] = self.statuses[self.status_dd.get_selected()]
         return self.name.get_text().strip(), text, keys
@@ -305,8 +225,9 @@ class ModuleForm(_Form):
             traceback.print_exc()
             self.say(f"Couldn't save: {e}", True)
             return
-        self.win.module_saved(new, moved, editing=bool(self.mid))
-        if not self.mid:                        # stays open for the next one
+        editing = bool(self.mid)
+        self.on_saved(new, moved, editing)
+        if not editing:                         # stays open for the next one
             self.name.set_text("")
             self.text.get_buffer().set_text("")
             for e in self.keys.values():

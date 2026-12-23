@@ -26,6 +26,8 @@ JSON by hand), so the store stays locked and well-formed:
     projmap_core.py visual add <project> <module> <image> [--kind now|planned|rule|reference|bug] [--state S]
                     [--source test|phone|you|claude] [--note N] [--before <visual-id>] [--comment <comment-id>]
     projmap_core.py visual list <project> [module] | visual remove <project> <visual-id>
+    projmap_core.py visual label <project> <visual-id> [--title T] [--about A]
+    projmap_core.py visual callout <project> <visual-id> add <x> <y> <name> <text> | clear
 """
 from __future__ import annotations
 
@@ -81,11 +83,13 @@ FORMAT = """\
       - kind: screen | service | store | api | process | package | rule | doc ...
       - status: pending | in-progress | future | parked | idea | done      (Plans)
       - module: Name, Name                 (Plans: what it changes; Instructions: where it applies)
+      - leads: Name, Name                  (Features that are screens: which screens you can go to from it)
       - learn: what this part is, in one plain sentence
       - study: topic; topic; topic         (things worth studying here)
       - **Part**: a part inside it (same keys, nested as deep as needed)
 """
-KEYS = ("files", "uses", "kind", "status", "module", "learn", "study", "doc")
+KEYS = ("files", "uses", "kind", "status", "module", "learn", "study", "doc", "leads")
+REFS = ("uses", "module", "leads")        # keys whose values name other modules
 _BULLET = re.compile(r"^(\s*)[-*+]\s+(.*)$")
 _NAMED = re.compile(r"^\*\*(.+?)\*\*\s*[:—–-]?\s*(.*)$")
 _KEY = re.compile(r"^([a-z]+):\s*(.*)$")
@@ -245,7 +249,7 @@ def parse_map(text: str) -> Map:
         elif stack:
             stack[-1][1].text = (stack[-1][1].text + " " + body).strip()
     for mod in m.modules.values():
-        for want in mod.items("uses") + mod.items("module"):
+        for want in mod.items("uses") + mod.items("module") + mod.items("leads"):
             if not find(m, want, mod.layer if want in mod.items("uses") else None):
                 m.problems.append(f"line {mod.line}: '{mod.name}' names '{want}', which isn't on the map")
     return m
@@ -282,13 +286,35 @@ def uses(m: Map, mod: Module) -> list:
     return out
 
 
+def leads(m: Map, mod: Module) -> list:
+    """The screens a screen can take you to (its ``leads:``)."""
+    out = []
+    for n in mod.items("leads"):
+        t = find(m, n, mod.layer)
+        if t and t.id != mod.id:
+            out.append(t)
+    return out
+
+
+def screens(m: Map, visuals: list) -> list:
+    """Feature module ids that are screens: they have a picture of how they look now, or lead somewhere,
+    or are led to. In map order."""
+    shown = {v.get("module") for v in visuals if v.get("kind") == "now"}
+    mods = sorted((x for x in m.modules.values() if x.layer == "features"), key=lambda x: x.line)
+    linked = set()
+    for x in mods:
+        to = leads(m, x)
+        linked |= {t.id for t in to if t.layer == "features"} | ({x.id} if to else set())
+    return [x.id for x in mods if x.id in shown or x.id in linked]
+
+
 def targets(m: Map, mod: Module) -> list:
     """What a plan changes, or where an instruction applies."""
     return [t for t in (find(m, n) for n in mod.items("module")) if t]
 
 
 FLOW_ORDER = ("plans", "features", "structure", "runtime", "instructions")   # ALL's lanes, left to right
-FLOW_KINDS = {"uses": "needs", "built": "built in", "runs": "runs on", "plan": "changes", "rule": "applies to"}
+FLOW_KINDS = {"leads": "leads to", "uses": "needs", "built": "built in", "runs": "runs on", "plan": "changes", "rule": "applies to"}
 
 
 def top(m: Map, mid: str) -> str:
@@ -615,6 +641,8 @@ def add_visual(p: Project, module: str, src: str, kind: str = "now", state: str 
                 pass
         os.makedirs(os.path.dirname(p.file(rel)), exist_ok=True)
         if os.path.abspath(src) != os.path.abspath(p.file(rel)):
+            if v.get("callouts") and not _same_bytes(src, p.file(v.get("file") or rel)):
+                v["check_callouts"] = True          # a new picture: the spots may have moved
             shutil.copyfile(src, p.file(rel))
         v.update({"file": rel, "created": now(), "commit": git(p, "rev-parse", "--short", "HEAD").strip(),
                   "note": note or v.get("note", "")})
@@ -625,6 +653,69 @@ def add_visual(p: Project, module: str, src: str, kind: str = "now", state: str 
     v = dict(v)
     v["path"] = p.file(v["file"])
     return v
+
+
+def _same_bytes(a: str, b: str) -> bool:
+    try:
+        with open(a, "rb") as fa, open(b, "rb") as fb:
+            return fa.read() == fb.read()
+    except OSError:
+        return False
+
+
+# -- what a picture says: title, explanation, numbered callouts ----------------------------- #
+# ``by`` records who wrote each piece; Claude (the command line) never replaces or removes yours.
+def _row(d: dict, vid: str, pid: str) -> dict:
+    v = next((x for x in d.get("visuals", []) if x.get("id") == vid), None)
+    if v is None:
+        raise SystemExit(f"no picture {vid} in {pid}")
+    return v
+
+
+def label_visual(p: Project, vid: str, title: str | None = None, about: str | None = None,
+                 by: str = "you") -> list:
+    """Set a picture's title and/or explanation. Returns the fields kept because you wrote them."""
+    kept = []
+    with _locked(p.file("visuals.json")) as d:
+        v = _row(d, vid, p.id)
+        for key, val in (("title", title), ("about", about)):
+            if val is None or val.strip() == v.get(key, ""):
+                continue
+            if by != "you" and v.get(key) and v.get(key + "_by") == "you":
+                kept.append(key)
+                continue
+            v[key], v[key + "_by"] = val.strip(), by
+    return kept
+
+
+def set_callout(p: Project, vid: str, name: str, text: str, x: float | None = None, y: float | None = None,
+                cid: str = "", by: str = "you") -> str:
+    """Add a callout at (x, y), fractions of the picture, or (``cid``) change one. Returns its id."""
+    if not name.strip():
+        raise SystemExit("Give the spot a short name.")
+    with _locked(p.file("visuals.json")) as d:
+        v = _row(d, vid, p.id)
+        rows = v.setdefault("callouts", [])
+        c = next((c for c in rows if c.get("id") == cid), None)
+        if c is None:
+            if cid or x is None or y is None:
+                raise SystemExit("that callout is gone")
+            if not (0 <= x <= 1 and 0 <= y <= 1):
+                raise SystemExit("x and y are fractions of the picture, 0 to 1")
+            c = {"id": "k" + secrets.token_hex(3), "x": round(x, 4), "y": round(y, 4)}
+            rows.append(c)
+        c.update({"name": name.strip(), "text": text.strip(), "by": by})
+        return c["id"]
+
+
+def remove_callout(p: Project, vid: str, cid: str = "", by: str = "you") -> None:
+    """Remove one callout, or (no ``cid``) all of them; anyone but you removes only their own."""
+    with _locked(p.file("visuals.json")) as d:
+        v = _row(d, vid, p.id)
+        v["callouts"] = [c for c in v.get("callouts", [])
+                         if (cid and c.get("id") != cid) or (by != "you" and c.get("by") == "you")]
+        if not v["callouts"]:
+            v.pop("check_callouts", None)
 
 
 def keep_before(p: Project, module: str, state: str, cid: str) -> str:
@@ -922,6 +1013,57 @@ Keep "open" for questions and plans that aren't work yet. Change no project file
 verdicts for me in a few lines."""
 
 
+def label_prompt(r: Report, what: str) -> str:
+    """``what``: a picture id, a module id, or '' for every picture of the app."""
+    vs = [v for v in r.visuals if not what or v["id"] == what or v.get("module") == what
+          or str(v.get("module", "")).startswith(what + "/")]
+    if not vs:
+        raise SystemExit("no pictures to label")
+    pid = r.project.id
+    lines = []
+    for v in vs:
+        mod = r.map.modules.get(v.get("module", ""))
+        have = [f"{k} by {v.get(k + '_by')}: {v[k]!r}" for k in ("title", "about") if v.get(k)]
+        have += [f"callout by {c.get('by')}: {c.get('name')!r}" for c in v.get("callouts", [])]
+        lines.append(f"- {v['id']} · {mod.name if mod else v.get('module')} · {v.get('state', '')}: {v['path']}"
+                     + (f"\n  already there: {'; '.join(have)}" if have else "")
+                     + ("\n  the picture changed since its callouts were placed: redo yours" if
+                        v.get("check_callouts") else ""))
+    return f"""You were started from UyanixFlow to explain pictures of this app ({r.map.name}) to its owner, a
+student learning software engineering who wants to understand each screen. Change no project code.
+
+The pictures:
+{chr(10).join(lines)}
+
+For each one, Read the image and the code behind it, then record:
+- a short title in plain words (what screen this is, at most 6 words):
+  python3 {SELF} visual label {pid} <picture-id> --title "<title>" --about "<explanation>"
+  The explanation is 2 to 5 short sentences: what the user does here, what happens behind it (name the file),
+  and one thing worth learning from it.
+- 3 to 6 numbered callouts on the parts worth knowing. x and y are where the spot is, as fractions of the
+  picture's width and height from its top left (0.5 0.5 is the middle):
+  python3 {SELF} visual callout {pid} <picture-id> add <x> <y> "<short name>" "<what it does, one or two sentences>"
+  To redo your own earlier callouts first: python3 {SELF} visual callout {pid} <picture-id> clear
+What the owner wrote is theirs: the commands keep it. Say only what the code shows."""
+
+
+def screens_prompt(r: Report) -> str:
+    shown = sorted({v.get("module") for v in r.visuals if v.get("kind") == "now"})
+    names = [f"- {r.map.modules[i].name}" + (f" (leads: {r.map.modules[i].get('leads')})"
+             if r.map.modules[i].get("leads") else "") for i in shown if i in r.map.modules]
+    return f"""You were started from UyanixFlow to draw this app's screen flow ({r.map.name}): which screen
+you can get to from which. It is stored in {FOLDER}/map.md as a `leads:` line under a Features module:
+
+      - leads: Other screen, Another screen
+
+Screens that have a picture now:
+{chr(10).join(names) or '(none yet)'}
+
+Read the navigation code. Use the module names exactly as map.md has them; a screen that isn't a module yet can
+be added under Features. Tell the owner the list of "from → to" first and wait for their go-ahead, then add or
+correct only the `leads:` lines (and any missing screen). Change nothing else."""
+
+
 def _has_code(p: Project) -> bool:
     """Anything in the folder besides UyanixFlow's own files and git's?"""
     try:
@@ -931,19 +1073,21 @@ def _has_code(p: Project) -> bool:
 
 
 def map_prompt(p: Project) -> str:
-    mine = bool(load_map(p).modules)
+    mine = any(not x.text.startswith("Example:") for x in load_map(p).modules.values())
     if mine:
         start = f"""The owner has already put modules in {FOLDER}/map.md. Those are theirs: keep every name and
 sentence as written (names are ids that comments hang on). Add what is missing around them: the other modules
 and parts, files, uses, and the learn and study lines. Before writing anything, tell them in a short list what
-you would add or question, and wait for their go-ahead."""
+you would add or question, and wait for their go-ahead. (Modules whose text starts with "Example:" are
+placeholders from a template: replace them freely.)"""
     elif _has_code(p):
         start = "Read this project's CLAUDE.md and the docs it points to, and look at the code."
     else:
         start = """This is a new app with no code yet. First ask the owner what they want to build, a few short
 questions at a time (what it is for, who uses it, the main things it does, what it should be built with, what
 they want to learn). Then propose the map in a few lines and wait for their go-ahead before writing it. Put
-unbuilt work under Plans with a status. Don't create any code."""
+unbuilt work under Plans with a status. Don't create any code. Modules already there whose text starts with
+"Example:" are placeholders from a template: replace them with what the owner actually wants."""
     return f"""You were started from UyanixFlow to draft (or refresh) this project's map:
 {FOLDER}/map.md in this folder. The window shows it as a board in five layers, and it's how the owner
 (a student learning software engineering) sees what this project is.
@@ -1056,17 +1200,34 @@ def main(argv: list) -> int:
             for v in visuals(p):
                 if len(rest) < 3 or v["module"] == rest[2] or v["module"].startswith(rest[2] + "/"):
                     print(f"{v['id']}\t{v['module']}\t{v['kind']}\t{v.get('state', '')}\t{v.get('source', '')}\t{v['file']}")
+        elif sub == "label":
+            title, about = opt("--title"), opt("--about")
+            kept = label_visual(p, rest[2], title, about, by="claude")
+            print("labelled" + (f" (kept the owner's {', '.join(kept)})" if kept else ""))
+        elif sub == "callout":
+            vid, act = rest[2], rest[3]
+            if act == "add":
+                print(set_callout(p, vid, rest[6], " ".join(rest[7:]), float(rest[4]), float(rest[5]), by="claude"))
+            elif act == "clear":
+                remove_callout(p, vid, by="claude")
+                print("cleared")
+            else:
+                raise SystemExit("visual callout <project> <picture-id> add <x> <y> <name> <text> | clear")
         elif sub == "remove":
             remove_visual(p, rest[2])
             print("removed")
         else:
-            raise SystemExit("visual add|list|remove")
+            raise SystemExit("visual add|list|label|callout|remove")
     elif cmd == "prompt":
         p = project(rest[0])
         if "--check" in rest:
             print(check_prompt(report(p)))
         elif "--map" in rest:
             print(map_prompt(p))
+        elif "--label" in rest:
+            print(label_prompt(report(p), opt("--label") or ""))
+        elif "--screens" in rest:
+            print(screens_prompt(report(p)))
         elif "--mockup" in rest:
             print(mockup_prompt(report(p), opt("--mockup") or ""))
         else:

@@ -346,7 +346,7 @@ def heading(text: str) -> str | None:
 
 def _tag_repeats(notes: dict) -> None:
     """Notes whose names repeat (CLAUDE ×3, MEMORY ×2) get " · <tag>": the first folder in their
-    paths that tells them apart (shelms / eventhub, arch-linux / home)."""
+    paths that tells them apart (app-a / app-b, work / home)."""
     by: dict[str, list] = {}
     for n in notes.values():
         by.setdefault(n.title.casefold(), []).append(n)
