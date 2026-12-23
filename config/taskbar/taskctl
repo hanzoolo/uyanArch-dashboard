@@ -1,0 +1,342 @@
+#!/usr/bin/env python3
+"""taskctl -- command line over taskbar_core.
+
+Used by the Waybar `custom/todo` module (exec + click actions), by the
+systemd timer, and by hand. Timing is the Pomodoro's (pomodoro_core.py /
+`pomoctl`, in this directory) -- the capsule's right-click calls it for the selected task.
+
+  taskctl list [--json]
+  taskctl add   --type assignment|todo --title T [--deadline "YYYY-MM-DD HH:MM"]
+                [--desc TEXT|--desc-file F|-]
+  taskctl edit  ID [--title T] [--deadline D|--no-deadline]
+                [--desc TEXT|--desc-file F|-]
+  taskctl desc  ID            -> print the description
+  taskctl check ID N [on|off] -> toggle the N-th checklist item (0-based)
+  taskctl rm ID [ID ...]      -> delete one or several tasks at once
+  taskctl complete ID
+  taskctl reopen ID
+  taskctl select ID|selected|none|--cycle|--cycle-back
+  taskctl waybar        -> {text,tooltip,class} JSON for the module
+  taskctl tick          -> boot / deadline notifications
+  taskctl gui           -> launch the manager window
+  taskctl popover       -> quick checklist popover for the selected task
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from datetime import datetime
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import taskbar_core as core  # noqa: E402
+from taskbar_core import (  # noqa: E402
+    Store, parse_dt, deadline_state, deadline_rel, humanise, now,
+    STATE_COLOURS, checklist_stats, description_gist, parse_description,
+)
+
+ICON = ""          # nf-fa-tasks
+IC_ASSIGN = ""     # nf-fa-book
+IC_TODO = ""       # nf-fa-check-square-o
+FILL, EMPTY = "▰", "▱"        # ▰ ▱
+ROTATE_SECS = 4
+BAR_N = 5
+
+
+def pbar(frac: float, n: int = BAR_N) -> str:
+    k = max(0, min(n, round(frac * n)))
+    return FILL * k + EMPTY * (n - k)
+
+
+def esc(s: str) -> str:
+    return (s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+
+
+def span(text: str, colour: str) -> str:
+    return f"<span color='{colour}'>{esc(text)}</span>"
+
+
+# --------------------------------------------------------------------------- #
+# waybar                                                                       #
+# --------------------------------------------------------------------------- #
+def cmd_waybar(_args) -> None:
+    s = Store()
+    ref = now()
+    sel = s.selected()
+    pend = s.pending()
+
+    if sel is None:
+        text, cls, tip = _waybar_idle(s, pend, ref)
+    else:
+        dl = parse_dt(sel["deadline"])
+        text, cls, tip = _waybar_selected(s, sel, dl, deadline_state(dl, ref), ref)
+    print(json.dumps({"text": text, "tooltip": tip, "class": cls}))
+
+
+def _clip(t: str, n: int = 22) -> str:
+    return t if len(t) <= n else t[: n - 1] + "…"
+
+
+def _waybar_idle(s, pend, ref):
+    n = len(pend)
+    if n == 0:
+        tip = "<b>Tasks</b>\n\nNothing pending.\n<span color='#8b8b8b'>click to add one</span>"
+        return f"{ICON} 0", "", tip
+    idx = int(time.time() // ROTATE_SECS) % n
+    rot = pend[idx]
+    worst = _worst_state([parse_dt(t["deadline"]) for t in pend], ref)
+    text = f"{ICON} {n} · {_clip(rot['title'], 18)}"
+    return text, f"deadline-{worst}" if worst != "none" else "", _tip_list(s, pend, ref)
+
+
+def _waybar_selected(s, sel, dl, state, ref):
+    # deadline progress bar removed from the bar indicator by request — the
+    # relative deadline text stays, and the capsule keeps its state colour.
+    text = f"{ICON} {_clip(sel['title'])} · {deadline_rel(dl, ref)}"
+    return text, f"deadline-{state}", _tip_detail(s, sel, ref)
+
+
+def _worst_state(deadlines, ref) -> str:
+    order = ["none", "green", "blue", "orange", "red"]
+    worst = "none"
+    for d in deadlines:
+        st = deadline_state(d, ref)
+        if order.index(st) > order.index(worst):
+            worst = st
+    return worst
+
+
+def _tip_list(s, pend, ref) -> str:
+    lines = [f"<b>Tasks</b>  <span color='#8b8b8b'>{len(pend)} pending</span>", ""]
+    for t in pend:
+        dl = parse_dt(t["deadline"])
+        st = deadline_state(dl, ref)
+        mark = IC_ASSIGN if t["type"] == "assignment" else IC_TODO
+        done, total = checklist_stats(t.get("description"))
+        steps = f"  <span color='#8b8b8b'>[{done}/{total}]</span>" if total else ""
+        lines.append(f"{mark} {esc(_clip(t['title'], 28))}{steps}"
+                     f"   {span(deadline_rel(dl, ref), STATE_COLOURS[st])}")
+    lines += ["", "<span color='#8b8b8b'>click: checklist card  ·  "
+              "right-click: Pomodoro  ·  middle-click: change selected</span>"]
+    return "\n".join(lines)
+
+
+def _tip_detail(s, t, ref) -> str:
+    dl = parse_dt(t["deadline"])
+    st = deadline_state(dl, ref)
+    kind = "Assignment" if t["type"] == "assignment" else "TODO"
+    lines = [f"<b>{esc(t['title'])}</b>",
+             f"<span color='#8b8b8b'>{kind} · selected</span>", ""]
+    if dl:
+        lines.append(f"Deadline   {dl:%a %d %b  %I:%M %p}")
+        lines.append(f"           {span(deadline_rel(dl, ref), STATE_COLOURS[st])}")
+    else:
+        lines.append("Deadline   none")
+    desc = t.get("description") or ""
+    if desc.strip():
+        done, total = checklist_stats(desc)
+        lines.append("")
+        if total:
+            lines.append(f"Steps      {done}/{total} done  {pbar(done / total)}")
+        for line in description_gist(desc, 4):
+            lines.append(f"           <span color='#b8b8b8'>{esc(_clip(line, 34))}</span>")
+    # Pomodoro history -- the timer is the Pomodoro's; this only reads its
+    # record and the task's session count out of the shared store
+    n = int(t.get("pomodoros") or 0)
+    pomo = s.data.get("pomodoro") or {}
+    here = pomo.get("active") and pomo.get("task") == t["id"]
+    if n or here:
+        lines += ["", f"Pomodoros  {n} done" + ("  ·  one in progress" if here else "")]
+    lines += ["", "<span color='#8b8b8b'>click: card (description / deselect)  ·  "
+              "right-click: Pomodoro on this task  ·  middle-click: change "
+              "selected</span>"]
+    return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------- #
+# mutating commands                                                            #
+# --------------------------------------------------------------------------- #
+def _desc(a) -> str | None:
+    """--desc TEXT, or --desc-file PATH ('-' = stdin). None = leave unchanged."""
+    if getattr(a, "desc_file", None):
+        if a.desc_file == "-":
+            return sys.stdin.read()
+        return open(a.desc_file, encoding="utf-8").read()
+    return a.desc
+
+
+def cmd_add(a) -> None:
+    with Store().locked() as s:
+        t = s.add(a.type, a.title, parse_dt(a.deadline), _desc(a) or "")
+    print(t["id"])
+
+
+def cmd_desc(a) -> None:
+    t = Store().get(a.id)
+    if t is None:
+        raise KeyError(f"no such task: {a.id}")
+    print(t.get("description", ""))
+
+
+def cmd_check(a) -> None:
+    value = None if a.value is None else a.value in ("on", "1", "true", "yes")
+    with Store().locked() as s:
+        s.toggle_check(a.id, int(a.n), value)
+
+
+def cmd_edit(a) -> None:
+    kw = {}
+    if a.title is not None:
+        kw["title"] = a.title
+    if a.no_deadline:
+        kw["deadline"] = None
+    elif a.deadline is not None:
+        kw["deadline"] = parse_dt(a.deadline)
+    d = _desc(a)
+    if d is not None:
+        kw["description"] = d
+    with Store().locked() as s:
+        s.edit(a.id, **kw)
+
+
+def cmd_rm(a) -> None:
+    """Delete one or several tasks in ONE transaction (the manager's bulk
+    delete does the same), so a multi-delete is never half-applied."""
+    with Store().locked() as s:
+        for tid in a.id:
+            s.remove(tid)
+
+
+def cmd_complete(a) -> None:
+    with Store().locked() as s:
+        s.complete(a.id)
+
+
+def cmd_reopen(a) -> None:
+    with Store().locked() as s:
+        s.reopen(a.id)
+
+
+def cmd_select(a) -> None:
+    with Store().locked() as s:
+        if a.cycle:
+            s.cycle_selection(1)
+        elif a.cycle_back:
+            s.cycle_selection(-1)
+        else:
+            s.select(None if a.id in (None, "none") else a.id)
+
+
+def cmd_tick(_a) -> None:
+    with Store().locked() as s:
+        s.tick()
+
+
+def cmd_list(a) -> None:
+    s = Store()
+    if a.json:
+        print(json.dumps(s.data, indent=2))
+        return
+    ref = now()
+    for t in s.all_sorted():
+        dl = parse_dt(t["deadline"])
+        flags = []
+        if s.data["selected"] == t["id"]:
+            flags.append("selected")
+        if t["completed_at"]:
+            flags.append("done")
+        cdone, ctotal = checklist_stats(t.get("description"))
+        if ctotal:
+            flags.append(f"{cdone}/{ctotal} steps")
+        tail = f"  [{', '.join(flags)}]" if flags else ""
+        print(f"{t['id']}  {t['type']:10}  {t['title'][:32]:32}  "
+              f"{deadline_rel(dl, ref):16}{tail}")
+
+
+def cmd_gui(_a) -> None:
+    import subprocess
+    here = os.path.dirname(os.path.realpath(__file__))
+    subprocess.Popen([os.path.join(here, "dashboard"), "--page", "tasks"],
+                     start_new_session=True)
+
+
+def cmd_popover(_a) -> None:
+    """The quick checklist card (Waybar left-click). Goes through the launcher
+    so the toggle/debounce and the gtk4-layer-shell preload apply."""
+    import subprocess
+    here = os.path.dirname(os.path.realpath(__file__))
+    subprocess.Popen([os.path.join(here, "taskbar-popover")],
+                     start_new_session=True)
+
+
+# --------------------------------------------------------------------------- #
+def main() -> None:
+    import argparse
+
+    p = argparse.ArgumentParser(prog="taskctl")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sp = sub.add_parser("add")
+    sp.add_argument("--type", required=True, choices=["assignment", "todo"])
+    sp.add_argument("--title", required=True)
+    sp.add_argument("--deadline")
+    sp.add_argument("--desc", help="description (markdown-lite: '- x' bullet, "
+                                   "'- [ ] x' checklist item)")
+    sp.add_argument("--desc-file", help="read the description from a file, or - for stdin")
+    sp.set_defaults(func=cmd_add)
+
+    sp = sub.add_parser("edit")
+    sp.add_argument("id")
+    sp.add_argument("--title")
+    sp.add_argument("--deadline")
+    sp.add_argument("--no-deadline", action="store_true")
+    sp.add_argument("--desc")
+    sp.add_argument("--desc-file")
+    sp.set_defaults(func=cmd_edit)
+
+    sp = sub.add_parser("desc")
+    sp.add_argument("id")
+    sp.set_defaults(func=cmd_desc)
+
+    sp = sub.add_parser("check")
+    sp.add_argument("id")
+    sp.add_argument("n", help="checklist item index, 0-based")
+    sp.add_argument("value", nargs="?", choices=["on", "off", "1", "0",
+                                                 "true", "false", "yes", "no"])
+    sp.set_defaults(func=cmd_check)
+
+    sp = sub.add_parser("rm")
+    sp.add_argument("id", nargs="+", help="one or more task ids")
+    sp.set_defaults(func=cmd_rm)
+
+    for name, fn in (("complete", cmd_complete), ("reopen", cmd_reopen)):
+        sp = sub.add_parser(name)
+        sp.add_argument("id")
+        sp.set_defaults(func=fn)
+
+    sp = sub.add_parser("select")
+    sp.add_argument("id", nargs="?")
+    sp.add_argument("--cycle", action="store_true")
+    sp.add_argument("--cycle-back", action="store_true")
+    sp.set_defaults(func=cmd_select)
+
+    sp = sub.add_parser("list")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_list)
+
+    for name, fn in (("waybar", cmd_waybar), ("tick", cmd_tick), ("gui", cmd_gui),
+                     ("popover", cmd_popover)):
+        sp = sub.add_parser(name)
+        sp.set_defaults(func=fn)
+
+    a = p.parse_args()
+    try:
+        a.func(a)
+    except (KeyError, ValueError) as exc:
+        print(f"taskctl: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

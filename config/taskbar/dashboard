@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Show the Dashboard on its workspace (`dash`), opening it first if needed.
+#   --toggle                       already on `dash`: go back to the previous workspace
+#                                  (SUPER+D passes this). The window stays open.
+#   --page overview|tasks|routine|graph  which page to show
+#   --autostart                    what Hyprland runs at login (exec-once): does nothing when
+#                                  Settings > Dashboard > "Open at login" is off, otherwise opens
+#                                  the dashboard and shows it, like plain `dashboard`
+# setsid: detached, so restarting Waybar never takes the window down with it.
+here="$(dirname "$(readlink -f "$0")")"
+
+toggle=false
+autostart=false
+args=()
+for a in "$@"; do
+  case "$a" in
+    --toggle) toggle=true ;;
+    --autostart) autostart=true ;;
+    *) args+=("$a") ;;
+  esac
+done
+
+# One validator for the preference (stdlib only, ~20 ms), so a bad value means "on" here as everywhere.
+if $autostart && ! python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import dashboard_config as c; sys.exit(0 if c.load()["autostart"] else 1)' "$here"; then
+  exit 0
+fi
+
+# The window is the source of truth: if it was moved to another workspace or monitor, follow it
+# there instead of jumping to an empty `dash`. Workspace id > 0 is numbered, < 0 is a named one.
+win_ws=$(hyprctl clients -j | jq -r '[.[] | select(.class == "dev.taskbar.Dashboard")][0] | if . then "\(.workspace.id) \(.workspace.name)" else empty end')
+if [ -n "$win_ws" ]; then
+  win_id=${win_ws%% *}
+  win_name=${win_ws#* }
+  if [ "$win_id" -gt 0 ]; then target="$win_id"; else target="name:$win_name"; fi
+  cur=$(hyprctl activeworkspace -j | jq -r .name)
+  if $toggle && [ "$cur" = "$win_name" ]; then
+    exec hyprctl dispatch workspace previous
+  fi
+  hyprctl dispatch workspace "$target" >/dev/null
+else
+  hyprctl dispatch workspace name:dash >/dev/null
+fi
+
+# Already running and nothing to change: the jump above was all it took. Starting
+# Python just to reach the running instance would add a noticeable delay.
+if [ ${#args[@]} -eq 0 ] && hyprctl clients -j \
+    | jq -e '.[] | select(.class == "dev.taskbar.Dashboard")' >/dev/null; then
+  exit 0
+fi
+
+# stderr (tracebacks, GTK criticals) goes to a log, fresh at each start, so a crash leaves a trace.
+log="${XDG_CACHE_HOME:-$HOME/.cache}/taskbar/dashboard.log"
+mkdir -p "$(dirname "$log")"
+exec setsid -f python3 "$here/dashboard.py" "${args[@]}" >/dev/null 2>"$log"

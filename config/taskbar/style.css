@@ -1,0 +1,612 @@
+/* Task manager theme -- matches the Waybar flat look and the Hyprland panels:
+   dark ground, hairline light borders, radius ~10, JetBrainsMono, colour only
+   for state. Deadline states: green far / blue upcoming / orange close / red
+   overdue. */
+
+window, .app-root {
+  background: #121212;
+  color: #e6e6e6;
+  font-family: "JetBrainsMono Nerd Font", monospace;
+  font-size: 13px;
+}
+
+.title { font-size: 15px; font-weight: bold; color: #ffffff; }
+.subtle { color: #8b8b8b; }
+.section {
+  color: #8b8b8b;
+  font-size: 11px;
+  font-weight: bold;
+  letter-spacing: 1px;
+  margin: 6px 2px 0 2px;
+}
+.empty { margin: 24px; }
+.section-empty { margin: 2px 4px 6px 4px; font-size: 12px; }
+.field-label { color: #9ca3af; font-size: 11px; }
+.hint { color: #7c7c7c; font-size: 11px; }
+
+/* the two workflows get their own section colour, matching the type badges */
+.section.sec-todo       { color: #7db0ff; }
+.section.sec-assignment { color: #f5a623; }
+.section.sec-done       { color: #8b8b8b; }
+
+.toolbar {
+  padding: 14px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.list { padding: 14px 16px; }
+
+/* -- tabs -------------------------------------------------------------
+   TODO / ASSIGNMENTS. Same colours as the old section headers and the type
+   badges, so the split reads as the one it replaced -- quiet when inactive,
+   the type's own colour when active. */
+.tabbar { padding: 12px 16px 0 16px; }
+button.tab {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 5px 12px;
+  color: #8b8b8b;
+  font-size: 11px;
+  font-weight: bold;
+  letter-spacing: 1px;
+}
+button.tab:hover        { background: rgba(255, 255, 255, 0.06); color: #cfcfcf; }
+button.tab.active       { background: rgba(255, 255, 255, 0.08); }
+button.tab.sec-todo.active       { color: #7db0ff; border-color: rgba(125, 176, 255, 0.45); }
+button.tab.sec-assignment.active { color: #f5a623; border-color: rgba(245, 166, 35, 0.45); }
+
+/* -- multi-select (bulk delete) --------------------------------------
+   A mode, not a selection: it only exists while the action bar is on screen.
+   Marked rows carry the danger tint because deleting is the only thing the
+   mode does -- and so a marked row can never be mistaken for `.selected`,
+   which means something else entirely (the task on the bar). */
+.multi-bar {
+  padding: 10px 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.03);
+}
+.multi-count { color: #cfcfcf; font-size: 12px; }
+.task-row.marked {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.07);
+}
+checkbutton.mark-check { min-height: 0; padding: 0; }
+checkbutton.mark-check check { min-width: 16px; min-height: 16px; }
+
+/* -- rows ------------------------------------------------------------- */
+.task-row {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-left: 3px solid rgba(255, 255, 255, 0.10);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.task-row.assignment { border-left-color: rgba(245, 166, 35, 0.65); }
+.task-row.todo       { border-left-color: rgba(125, 176, 255, 0.65); }
+.task-row.selected   { border-color: rgba(255, 255, 255, 0.30); background: rgba(255, 255, 255, 0.06); }
+.task-row.done       { opacity: 0.5; }
+
+.row-title { font-weight: bold; color: #ffffff; }
+.task-row.done .row-title { text-decoration: line-through; }
+
+/* type distinction -- always-visible badge */
+.type-badge {
+  font-size: 10px;
+  font-weight: bold;
+  letter-spacing: 1px;
+  border-radius: 6px;
+  padding: 2px 7px;
+  min-width: 74px;
+}
+.type-assignment { color: #f5a623; background: rgba(245, 166, 35, 0.16); }
+.type-todo       { color: #7db0ff; background: rgba(125, 176, 255, 0.16); }
+
+.badge {
+  color: #d0d0d0; font-size: 11px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 7px; padding: 1px 8px;
+}
+
+.chip {
+  font-size: 11px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 7px;
+  padding: 3px 9px;
+}
+.progress { font-size: 11px; letter-spacing: 1px; }
+.chip.steps { color: #cfcfcf; }
+.chip.steps-done { color: #22c55e; }
+
+/* -- description ------------------------------------------------------ */
+.desc-block {
+  border-left: 2px solid rgba(255, 255, 255, 0.10);
+  padding: 2px 0 2px 10px;
+  margin: 2px 0 2px 2px;
+}
+.desc-text   { color: #c8c8c8; font-size: 12px; }
+.desc-bullet { color: #8b8b8b; font-size: 12px; }
+.desc-done   { color: #7c7c7c; text-decoration: line-through; }
+checkbutton.desc-check { min-height: 0; padding: 0; }
+checkbutton.desc-check check { min-width: 14px; min-height: 14px; }
+
+/* editor: the description text area */
+.desc-scroll {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+}
+textview.desc-edit, textview.desc-edit text {
+  background: transparent;
+  color: #ffffff;
+  font-size: 12px;
+  padding: 6px;
+}
+
+/* deadline state colour -- text only, kept subtle */
+.dl-green  { color: #22c55e; }
+.dl-blue   { color: #3b82f6; }
+.dl-orange { color: #f59e0b; }
+.dl-red    { color: #ef4444; }
+.dl-none   { color: #8b8b8b; }
+
+/* -- Pomodoro marks ---------------------------------------------------
+   The Pomodoro (pomodoro_core.py) is the one timer; a row only shows the
+   task's session count and whether the Pomodoro is on it right now. Coral =
+   the Pomodoro's work colour. Also used by the Pomodoro window, which loads
+   this stylesheet. */
+.badge.now      { color: #f7768e; background: rgba(247, 118, 142, 0.12); }
+.chip.tomatoes  { color: #cfcfcf; }
+.chip.today     { color: #cfcfcf; }
+
+/* the row the Pomodoro is on: coral tint; the left edge keeps the type
+   stripe (amber assignment / blue TODO) */
+.task-row.current {
+  border-top-color: rgba(247, 118, 142, 0.45);
+  border-right-color: rgba(247, 118, 142, 0.45);
+  border-bottom-color: rgba(247, 118, 142, 0.45);
+  background: rgba(247, 118, 142, 0.06);
+}
+
+/* -- Pomodoro timer strip (pomo_panel.PomoStrip) ------------------------
+   Always on top of the tabs. Phase colours are shared with the Waybar
+   capsule (#custom-pomodoro): work coral #f7768e · short break green
+   #9ece6a · long break cyan #7dcfff · paused / ready grey. Coral, not the
+   palette's red: red means "overdue" everywhere else. (Moved here from the
+   retired Pomodoro window's pomodoro.css, 2026-09-12.) */
+.pomo-timer {
+  margin: 12px 16px 0 16px;
+  padding: 10px 14px 8px 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 12px;
+}
+.pomo-timer.work   { border-color: rgba(247, 118, 142, 0.35); }
+.pomo-timer.short  { border-color: rgba(158, 206, 106, 0.35); }
+.pomo-timer.long   { border-color: rgba(125, 207, 255, 0.35); }
+.pomo-timer.paused { border-color: rgba(255, 255, 255, 0.10); }
+
+.phase-badge {
+  font-size: 10px;
+  font-weight: bold;
+  letter-spacing: 1px;
+  border-radius: 6px;
+  padding: 2px 8px;
+  color: #8b8b8b;
+  background: rgba(255, 255, 255, 0.06);
+}
+.pomo-timer.work  .phase-badge  { color: #f7768e; background: rgba(247, 118, 142, 0.14); }
+.pomo-timer.short .phase-badge  { color: #9ece6a; background: rgba(158, 206, 106, 0.14); }
+.pomo-timer.long  .phase-badge  { color: #7dcfff; background: rgba(125, 207, 255, 0.14); }
+.pomo-timer.paused .phase-badge { color: #9ca3af; background: rgba(255, 255, 255, 0.06); }
+
+.cycle { color: #8b8b8b; font-size: 12px; letter-spacing: 3px; }
+
+.pomo-clock {
+  font-size: 34px;
+  font-weight: bold;
+  color: #6b6b6b;                     /* ready */
+}
+.pomo-timer.work   .pomo-clock { color: #f7768e; }
+.pomo-timer.short  .pomo-clock { color: #9ece6a; }
+.pomo-timer.long   .pomo-clock { color: #7dcfff; }
+.pomo-timer.paused .pomo-clock { color: #8b8b8b; }
+
+.pomo-bar { color: #4b4b4b; font-size: 10px; letter-spacing: 1px; }
+.pomo-timer.running .pomo-bar { color: #bdbdbd; }
+
+.pomo-task-title        { font-weight: bold; color: #ffffff; }
+.pomo-task-title.subtle { font-weight: normal; color: #8b8b8b; font-size: 12px; }
+.focus-line      { font-size: 11px; color: #9ca3af; }
+.focus-line.live { color: #f7768e; }
+
+button.pill.primary { min-width: 72px; }
+button.pill.quiet {
+  border-color: rgba(255, 255, 255, 0.10);
+  color: #cfcfcf;
+}
+
+/* settings dialog (pomo_panel.SettingsDialog) -- the editor's card */
+.setting-name { color: #cfcfcf; font-size: 12px; }
+.error-text   { color: #ef4444; font-size: 11px; }
+
+/* -- STATS tab (stats_view.StatsView) ---------------------------------- */
+/* Green (#9ece6a, the palette's own) is the STATS accent: every mark in
+   this tab reports progress -- goal met, focus done -- and green reads as
+   that at a glance. Coral stays what it has always been elsewhere: the
+   Pomodoro's WORK phase, which is a state, not an achievement. */
+/* retired 2026-11-25 with the Tasks STATS tab (kept: removing a colour needs a theme rebase) */
+.stats { padding: 14px 16px 18px 16px; }
+button.tab.sec-stats.active { color: #9ece6a; border-color: rgba(158, 206, 106, 0.45); }
+
+.stat-card {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.stat-title { color: #8b8b8b; font-size: 10px; font-weight: bold; letter-spacing: 1px; }
+.stat-value { color: #ffffff; font-size: 18px; font-weight: bold; }
+.stat-sub   { color: #9ca3af; font-size: 11px; }
+
+.chart {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+  padding: 6px;
+}
+button.pill.range        { padding: 2px 9px; font-size: 11px; color: #9ca3af; }
+button.pill.range.active { color: #9ece6a; border-color: rgba(158, 206, 106, 0.55); }
+
+.top-task-name { color: #cfcfcf; font-size: 12px; }
+.top-task-time { color: #9ca3af; font-size: 11px; min-width: 56px; }
+
+.row-actions { margin-top: 6px; }
+
+/* -- buttons ------------------------------------------------------- */
+button.pill {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  padding: 5px 10px;
+  color: #ffffff;
+}
+button.pill:hover { background: rgba(255, 255, 255, 0.14); }
+button.pill.small { padding: 4px 10px; font-size: 12px; }
+button.pill.accent { border-color: rgba(245, 158, 11, 0.55); }
+button.pill.danger { border-color: rgba(239, 68, 68, 0.45); color: #f3b4b4; }
+
+.card {
+  background: #161616;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+}
+.editor-actions {
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  padding-top: 12px;
+}
+
+/* the date/time controls dim out when "No deadline" is ticked */
+.deadline-box:disabled { opacity: 0.4; }
+
+entry {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  padding: 6px 9px;
+  color: #ffffff;
+}
+entry.error { border-color: rgba(239, 68, 68, 0.7); }
+
+spinbutton {
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 8px;
+  color: #ffffff;
+}
+dropdown {
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 8px;
+  color: #ffffff;
+}
+calendar {
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 8px;
+  padding: 4px;
+}
+
+/* -- dashboard (dashboard.py) ----------------------------------------
+   One surface, no cards: spacing, type and one hairline separate the groups.
+   Sizes: 24 figures, 20 date, 13 body, 12 details and labels, 11 chart labels.
+   Colour means something: green progress, blue system readings, amber watch, red
+   act. Pomodoro phases keep their timer colours. Charts lose their .chart box here
+   only; STATS keeps it. */
+.dash-root {
+  background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.022), rgba(255, 255, 255, 0) 60%);
+}
+.dash-rail {
+  padding: 18px 7px;
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+}
+button.dash-nav {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  min-width: 38px;
+  min-height: 38px;
+  padding: 0;
+  font-size: 16px;
+  color: #8b8b8b;
+  transition: background-color 150ms, color 150ms;
+}
+button.dash-nav:hover  { background: rgba(255, 255, 255, 0.06); color: #cfcfcf; }
+button.dash-nav.active { background: rgba(255, 255, 255, 0.08); color: #ffffff; }
+
+.dash-page { padding: 16px 28px 20px 28px; font-size: 13px; }
+.dash-page .subtle { color: #9ca3af; }
+.dash-page .hint { color: #9ca3af; font-size: 12px; }
+.dash-page .hot { color: #ffffff; }
+.dash-page .chart { background: transparent; border: none; border-radius: 0; padding: 0; }
+.dash-head {
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+/* the lesson form (lessons_form.py: SUPER+SHIFT+N and the Lessons page). No colour literals */
+.lesson-form entry { min-height: 0; padding: 6px 10px; }
+.lesson-form .field-label { margin-top: 2px; }
+
+/* today's lesson (lessons_view.py), in the header before the status. No colour literals */
+.dash-lesson { margin-left: 32px; }        /* never closer than this to the timer chip */
+.dash-lesson .dash-label { letter-spacing: 1px; }
+.dash-left  { padding: 20px 28px 0 0; }
+.dash-right {
+  padding: 20px 0 0 28px;
+  border-left: 1px solid rgba(255, 255, 255, 0.07);
+}
+separator.dash-rule {
+  background: rgba(255, 255, 255, 0.07);
+  min-height: 1px;
+  min-width: 1px;
+  margin: 4px 0;
+}
+
+.dash-date { font-size: 20px; font-weight: bold; color: #ffffff; }
+.dash-section-title {
+  color: #cfcfcf;
+  font-size: 12px;
+  font-weight: bold;
+  letter-spacing: 1.5px;
+  transition: color 150ms;
+}
+.dash-link:hover .dash-section-title { color: #ffffff; }
+.dash-label { color: #9ca3af; font-size: 12px; }
+.dash-legend-value { color: #ffffff; font-weight: bold; }
+.dash-count { font-size: 24px; font-weight: bold; color: #ffffff; }
+.dash-count.dl-red { color: #ef4444; }
+.dash-reading { color: #cfcfcf; }
+
+button.dash-icon {
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  font-size: 11px;
+  color: #8b8b8b;
+  transition: background-color 150ms, color 150ms;
+}
+button.dash-icon:hover { background: rgba(255, 255, 255, 0.08); color: #ffffff; }
+.dash-chip { color: #8b8b8b; }
+.dash-chip.work   { color: #f7768e; }
+.dash-chip.short  { color: #9ece6a; }
+.dash-chip.long   { color: #7dcfff; }
+.dash-chip.paused { color: #cfcfcf; }
+
+.dash-status { padding: 4px 0; }
+.dash-dot { font-size: 9px; }
+.dash-dot.ok    { color: #9ece6a; }
+.dash-dot.watch { color: #f5a623; }
+.dash-dot.act   { color: #ef4444; }
+.dash-status-text       { color: #8b8b8b; transition: color 150ms; }
+.dash-status-text.watch { color: #f5a623; }
+.dash-status-text.act   { color: #ef4444; }
+
+popover.dash-tip > contents {
+  background: #161616;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  box-shadow: none;
+  padding: 5px 10px;
+  color: #cfcfcf;
+  font-size: 12px;
+}
+
+/* Daily routine (Overview): small text buttons, and a green tick for done items */
+button.dash-edit {
+  min-height: 26px; min-width: 0; padding: 2px 10px;
+  color: #9ca3af; background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 6px; font-size: 12px;
+}
+button.dash-edit:hover { color: #ffffff; background: rgba(255, 255, 255, 0.08); }
+button.dash-edit:disabled { opacity: 0.3; }
+/* the heading's Edit: as tall as the heading text, so the three top-row headings (levelled by a
+   size group) don't all grow to a 26 px button */
+.dash-subhead button.dash-edit { min-height: 0; padding: 0 10px; }
+checkbutton.routine-check { min-height: 30px; padding: 3px 0; color: #ffffff; font-size: 14px; }
+checkbutton.routine-check.done { color: #8b8b8b; }
+checkbutton.routine-check check { min-width: 20px; min-height: 20px; border-radius: 6px; margin-right: 4px; }
+checkbutton.routine-check check:checked { background: #3fbf50; border-color: #3fbf50; color: #0b0b0b; }
+entry.routine-entry { padding: 3px 8px; min-height: 0; font-size: 12px; }
+
+/* Pomodoro start button on a task / routine row, lit while the Pomodoro is on that item */
+button.dash-play {
+  min-height: 0; min-width: 0; padding: 4px 10px; font-size: 13px;
+  color: #9ca3af; background: transparent; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 7px;
+}
+button.dash-play:hover { color: #ffffff; background: rgba(255, 255, 255, 0.08); }
+button.dash-play.on { color: #3fbf50; border-color: rgba(63, 191, 80, 0.55); }
+/* paused / waiting on this item: an outline in its own colour, so it reads "resume", not "running" */
+button.dash-play.paused { border-color: alpha(currentColor, 0.6); }
+/* routine weekday chips (Edit mode) */
+button.dash-day {
+  min-height: 0; min-width: 0; padding: 1px 0; font-size: 11px; color: #8b8b8b;
+  background: transparent; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 5px;
+}
+button.dash-day { min-width: 24px; }
+button.dash-day:checked { color: #ffffff; background: rgba(63, 191, 80, 0.28); border-color: rgba(63, 191, 80, 0.7); }
+/* a routine item's own timer (beside its title), told apart from logged focus (grey, at the right) */
+label.routine-timer {
+  color: #f7768e; background: rgba(247, 118, 142, 0.12);
+  border-radius: 6px; padding: 1px 7px; font-size: 12px;
+}
+label.routine-timer.done { color: #8b8b8b; background: rgba(255, 255, 255, 0.06); }
+.paused { opacity: 0.5; }
+/* Routine targets (2026-11-25): a checklist row's second line on Overview. Standing = the
+   themed .hint grey, today's own = the row's text colour, none = faint. Sizes/opacity only. */
+label.routine-target { font-size: 12px; margin: -3px 0 2px 28px; }
+label.routine-target.today { opacity: 0.85; }
+label.routine-target.none { font-style: italic; opacity: 0.7; }
+label.routine-target.done { opacity: 0.45; text-decoration: line-through; }
+label.routine-target:hover { opacity: 1; text-decoration: underline; }
+/* the Routine page (routine_view.py) */
+list.routine-list { background: transparent; }
+list.routine-list > row { background: transparent; border-radius: 6px; }
+list.routine-list > row:hover { background: alpha(currentColor, 0.06); }
+list.routine-list > row:selected { background: alpha(currentColor, 0.12); }
+label.routine-page-title { font-size: 20px; font-weight: bold; }
+label.routine-field { font-size: 13px; opacity: 0.75; }
+label.routine-list-title { font-size: 14px; }   /* colour: .dash-page .dash-item */
+.routine-list-row { padding: 4px 2px; }
+entry.routine-form-entry { font-size: 13px; padding: 5px 10px; }
+label.routine-missing { font-style: italic; }
+.routine-confirm { padding: 4px 0; }
+label.routine-recent-day { font-size: 12px; opacity: 0.75; }
+label.routine-recent-mark { min-width: 14px; font-weight: bold; }
+/* Routine & stats: the statistics tabs (stats_page.py). Sizes only; colours are the page's own. */
+label.stats-big { font-size: 22px; font-weight: bold; }
+label.stats-cell { font-size: 13px; }
+label.stats-pct { min-width: 38px; }
+.stats-detail { padding-top: 2px; }
+.stats-readings { margin-bottom: 4px; }
+label.stats-section-title { font-size: 15px; font-weight: bold; letter-spacing: 1px; }
+.stats-section-head { margin-bottom: 2px; }
+.stats-column { padding: 2px 16px 28px 0; }   /* section tints/accents: stats_page.section_css() */
+.routine-recent-head { margin-top: 10px; }
+/* Routine & stats page sizes (2026-11-26, "use the space"): about +2-3 px over the rest of the
+   dashboard, scoped to this page so Overview doesn't move. Sizes only. Tile, chip and
+   section paddings are in stats_page.section_css() (a higher-priority provider). */
+.routine-page label.stats-cell { font-size: 15px; }
+.routine-page .hint { font-size: 13px; }
+.routine-page .dash-sub { font-size: 15px; }
+.routine-page .dash-label { font-size: 13px; }
+.routine-page label.stats-big { font-size: 26px; }
+.routine-page label.stats-section-title { font-size: 18px; }
+.routine-page .dash-item { font-size: 15px; }
+.routine-page label.stats-pct { min-width: 44px; }
+.routine-page label.routine-page-title { font-size: 22px; }
+.routine-page label.routine-field { font-size: 15px; }
+.routine-page label.routine-list-title { font-size: 16px; }
+.routine-page .routine-list-row { padding: 6px 4px; }
+.routine-page entry.routine-entry { font-size: 14px; padding: 5px 10px; }
+.routine-page entry.routine-form-entry { font-size: 15px; padding: 7px 12px; }   /* after: form fields carry both classes */
+.routine-page label.routine-recent-day { font-size: 14px; }
+.routine-page label.routine-recent-mark { font-size: 16px; }
+.routine-page button.dash-day { font-size: 13px; min-width: 30px; padding: 3px 0; }
+.routine-page spinbutton.dash-minutes { font-size: 15px; }
+/* Notes (Overview, beside the focus charts): bullets, check items, a one-click ✕ */
+label.note-bullet { color: #7c7c7c; font-size: 14px; margin-top: 1px; }
+label.note-text { color: #ffffff; font-size: 13px; }
+checkbutton.note-check { min-height: 0; padding: 1px 0; }
+checkbutton.note-check.done label.note-text { color: #8b8b8b; text-decoration: line-through; }
+/* note-del: a row's ✕ / copy, sized to hit; note-act: the header's flat text buttons */
+button.note-del, button.note-act {
+  min-height: 0; min-width: 0; padding: 0 5px; font-size: 11px; color: #7c7c7c;
+  background: transparent; border: none; box-shadow: none;
+}
+button.note-del:hover, button.note-act:hover { color: #ffffff; background: rgba(255, 255, 255, 0.08); }
+button.note-del { min-width: 26px; min-height: 24px; padding: 0 4px; font-size: 16px; font-weight: bold; border-radius: 5px; }
+button.note-copy { -gtk-icon-size: 13px; }
+button.note-kind {
+  min-height: 0; min-width: 24px; padding: 1px 0; font-size: 12px; color: #8b8b8b;
+  background: transparent; border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 5px;
+}
+button.note-kind:checked { color: #ffffff; background: rgba(63, 191, 80, 0.28); border-color: rgba(63, 191, 80, 0.7); }
+
+/* task area: group headings, readable rows, countdowns; the consistency header */
+.dash-sub { color: #cfcfcf; font-size: 13px; font-weight: bold; letter-spacing: 1px; }
+.dash-subhead { border-bottom: 1px solid rgba(255, 255, 255, 0.12); padding-bottom: 6px; }
+.dash-page .dash-item { color: #ffffff; font-size: 14px; }
+.dash-page .dash-dl { font-size: 14px; font-weight: bold; }
+/* the TODO / ASGN chip in the Overview's combined list: the Tasks page's badge, narrower */
+.dash-page .type-badge { min-width: 0; padding: 1px 6px; border-radius: 5px; }
+.dash-tag { color: #9ca3af; font-size: 12px; letter-spacing: 1px; border: 1px solid rgba(255, 255, 255, 0.14);
+            border-radius: 6px; padding: 2px 9px; }
+.dash-segs { border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 8px; }
+.dash-seg { padding: 5px 16px 0 16px; border-radius: 7px; }
+.dash-seg.on { background: rgba(63, 191, 80, 0.16); }
+
+/* Settings > Dashboard > Animations off: no hover fades either (the crossfades and chart
+   motion are switched off in dashboard.py). */
+.dash-noanim * { transition: none; }
+
+/* Note graph page (notegraph_view.py), laid out like Overview. No colour literals here: colours come
+   from the classes it reuses (dash-*, hint, hot) and the themed chart palette, and tints are
+   alpha(currentColor, ...), so no themes.py rebase. */
+.graph-counts { padding: 2px 0 0 0; }
+.graph-count { padding: 2px 6px 0 6px; border-radius: 6px; }
+.graph-count:hover { background: alpha(currentColor, 0.05); }
+.graph-tools { padding: 4px 0 2px 0; }
+.graph-caption { font-size: 11px; letter-spacing: 1.2px; }
+.graph-seg { padding: 3px 12px; }
+.graph-folder { padding: 2px 2px; }
+.graph-folder.graph-off { opacity: 0.4; }
+.graph-folder.graph-off label { text-decoration: line-through; }
+.graph-zoom { margin: 10px; }
+button.graph-zoom-btn {
+  min-width: 30px; min-height: 30px; font-size: 15px;
+  background: alpha(currentColor, 0.06); border: 1px solid alpha(currentColor, 0.12);
+}
+button.graph-zoom-btn:hover { background: alpha(currentColor, 0.14); }
+.graph-key { margin: 0 0 12px 12px; }
+.graph-details { padding-top: 16px; }
+.graph-title { font-size: 17px; }
+button.graph-chip {
+  padding: 2px 9px; min-height: 0; border-radius: 6px; font-size: 12px; box-shadow: none;
+  background: alpha(currentColor, 0.04); border: 1px solid alpha(currentColor, 0.12);
+}
+button.graph-chip:hover { background: alpha(currentColor, 0.10); }
+.graph-preview-box { border-left: 2px solid alpha(currentColor, 0.15); padding: 2px 0 2px 12px; }
+.graph-facts { padding: 2px 0; }
+list.graph-list { background: transparent; }
+list.graph-list > row { background: transparent; border-radius: 6px; }
+list.graph-list > row:hover { background: alpha(currentColor, 0.06); }
+list.graph-list > row:selected { background: alpha(currentColor, 0.12); }
+.graph-row { padding: 4px 2px; }
+label.graph-preview { font-family: "JetBrainsMono Nerd Font", monospace; font-size: 12px; }
+
+/* keyboard focus (2026-11-28): a ring on clickable rows/tabs/headings (gui.FocusBox) once you use
+   the keyboard; GTK sets :focus-visible only then, so mouse clicks never show it */
+.dash-focusable:focus-visible { outline: 2px solid alpha(currentColor, 0.55); outline-offset: 2px; border-radius: 6px; }
+
+/* System map (sysmap_view.py: SYSTEM / WORKFLOWS on the Note graph page). No colour literals:
+   tints are alpha(currentColor, ...), colours come from the classes it reuses. */
+button.map-step {
+  padding: 8px 10px; min-height: 0; border-radius: 8px; box-shadow: none;
+  background: alpha(currentColor, 0.04); border: 1px solid alpha(currentColor, 0.12);
+}
+button.map-step:hover { background: alpha(currentColor, 0.10); }
+button.map-step.map-bad { border-color: alpha(currentColor, 0.40); }
+button.map-step.map-picked { background: alpha(currentColor, 0.12); border-color: alpha(currentColor, 0.35); }
+.map-arrow { padding: 0 2px; opacity: 0.45; font-size: 15px; }
+button.map-step.map-tile { padding: 12px 14px; }
+button.map-wf-title { padding: 0 6px; min-height: 0; background: transparent; box-shadow: none; border: none; }
+button.map-wf-title:hover { background: alpha(currentColor, 0.06); }
+.map-feature { padding: 3px 0; }
+/* WORKFLOWS > CLAUDE (ask_panel.py) */
+.ask-you { padding: 7px 10px; border-radius: 8px; background: alpha(currentColor, 0.07); }
+label.ask-code { padding: 6px 8px; border-radius: 6px; font-size: 12px; background: alpha(currentColor, 0.05); }
+.ask-box { border: 1px solid alpha(currentColor, 0.18); border-radius: 8px; background: alpha(currentColor, 0.04); }
+.ask-box:focus-within { border-color: alpha(currentColor, 0.45); }
+textview.ask-entry, textview.ask-entry text { background: transparent; color: inherit; font-size: 13px; }
+button.map-tick { min-height: 0; min-width: 0; padding: 0 8px; }
+.map-done { opacity: 0.5; }

@@ -1,0 +1,12 @@
+[Unit]
+Description=Task system: session/deadline notifications + Pomodoro reminder
+Documentation=file://%h/.config/taskbar/taskbar_core.py
+
+[Service]
+Type=oneshot
+TimeoutStartSec=20
+Nice=10
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=%t/bus
+ExecStart=%h/.config/taskbar/taskctl tick
+# the "No Pomodoro running" reminder (nudge.py); '-': its errors never fail the tick
+ExecStart=-%h/.config/taskbar/pomoctl nudge

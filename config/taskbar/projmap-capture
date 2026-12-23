@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""UyanixFlow: run a project's screenshot tests and file the pictures as NOW visuals.
+
+    projmap-capture <project> [module-id] [--comment <comment-id>]
+
+Runs `flutter test .projmap/capture/` in the project (with PROJMAP_ONLY=<module> when one is given), each
+test writing <out>/<module id with / as __>/<state>.png through .projmap/capture/projmap_capture.dart, then
+adds every picture with projmap_core.add_visual(kind now, source test): a re-capture replaces the earlier
+picture of the same module and state, keeping its id (and the comments pinned on it). With --comment (Claude,
+after carrying out that comment), the old picture is kept first as a "before" reference, so the viewer's
+COMPARE shows before against after.
+The last line printed is the summary the window shows.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import projmap_core as core  # noqa: E402
+
+
+def flutter() -> str:
+    path = os.environ.get("PATH", "") + os.pathsep + os.pathsep.join(
+        os.path.expanduser(p) for p in ("~/development/flutter/bin", "~/flutter/bin", "~/.local/bin"))
+    return shutil.which("flutter", path=path) or ""
+
+
+def main(argv: list) -> int:
+    if not argv:
+        print(__doc__)
+        return 2
+    cid = ""
+    if "--comment" in argv:
+        i = argv.index("--comment")
+        cid = argv[i + 1] if i + 1 < len(argv) else ""
+        del argv[i:i + 2]
+    p = core.project(argv[0])
+    only = argv[1] if len(argv) > 1 else ""
+    tests = os.path.join(p.folder, "capture")
+    if not os.path.isdir(tests) or not any(f.endswith("_test.dart") for f in os.listdir(tests)):
+        print(f"No screenshot tests in {tests} yet (Claude can write them: see dotfiles/projects.md › VISUALS).")
+        return 1
+    fl = flutter()
+    if not fl:
+        print("flutter isn't on PATH.")
+        return 1
+    out = tempfile.mkdtemp(prefix="projmap-capture-")
+    env = dict(os.environ, PROJMAP_OUT=out, PROJMAP_ONLY=only,
+               FLUTTER_ROOT=os.path.dirname(os.path.dirname(os.path.realpath(fl))))
+    t0 = time.time()
+    try:
+        r = subprocess.run([fl, "test", os.path.relpath(tests, p.path)], cwd=p.path, env=env,
+                           capture_output=True, text=True, timeout=900)
+        log = r.stdout + r.stderr
+        ok = r.returncode == 0
+    except subprocess.TimeoutExpired:
+        log, ok = "timed out after 15 minutes", False
+    known = core.load_map(p).modules
+    added, skipped = 0, []
+    for d in sorted(os.listdir(out)):
+        module = d.replace("__", "/")
+        for f in sorted(os.listdir(os.path.join(out, d))):
+            if not f.endswith(".png"):
+                continue
+            if module not in known:
+                skipped.append(module)
+                continue
+            before = core.keep_before(p, module, f[:-4], cid) if cid else ""
+            core.add_visual(p, module, os.path.join(out, d, f), "now", f[:-4], "test", before=before,
+                            comment=cid, replace=True)
+            added += 1
+    shutil.rmtree(out, ignore_errors=True)
+    if not ok:
+        err = [x for x in log.splitlines() if x.strip() and ("Error" in x or "error:" in x or "Expected" in x
+                                                              or "failed" in x.lower())]
+        print("\n".join(err[-6:]) or log[-600:])
+    if skipped:
+        print("not on the map (picture skipped): " + ", ".join(sorted(set(skipped))))
+    secs = round(time.time() - t0)
+    print(f"Captured {added} picture{'s' if added != 1 else ''} in {secs} s"
+          + ("" if ok else " (some screens failed; see above)"))
+    return 0 if ok and added else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

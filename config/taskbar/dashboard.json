@@ -1,0 +1,20 @@
+{
+ "text_size": "normal",
+ "density": "normal",
+ "show_focus_rings": "true",
+ "show_consistency": "true",
+ "show_task_progress": "true",
+ "show_tasks": "true",
+ "show_routine": "true",
+ "show_focus_charts": "true",
+ "show_hw_rings": "true",
+ "show_cpu": "true",
+ "show_network": "true",
+ "show_fans": "true",
+ "show_power": "true",
+ "show_claude_rings": "true",
+ "show_claude_week": "true",
+ "show_claude_calendar": "true",
+ "focus_days": "30",
+ "claude_daily_budget": 5.0
+}

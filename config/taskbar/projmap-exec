@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# UyanixFlow → Claude Code in a terminal, in the project's own folder (so its CLAUDE.md applies).
+#
+#   projmap-exec <project> --exec <comment-id>   carry out one comment (it plans first, then records the result)
+#   projmap-exec <project> --check               check every open comment against the code
+#   projmap-exec <project> --map                 draft or refresh .projmap/map.md
+#   projmap-exec <project> --mockup <module>     draw a mock-up (SVG) of a module's plans and comments
+#   projmap-exec --print <project> ...           only print the folder and the prompt (testing)
+#
+# Started through `hyprctl dispatch exec`, whose PATH lacks ~/.local/bin (where claude lives).
+set -euo pipefail
+export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
+
+print=0
+if [[ "${1:-}" == --print ]]; then print=1; shift; fi
+pid="${1:-}"; shift || true
+core="$HOME/.config/taskbar/projmap_core.py"
+if [[ -z "$pid" || $# -eq 0 ]]; then
+    echo "usage: projmap-exec [--print] <project> --exec <comment-id> | --check | --map" >&2
+    exit 2
+fi
+case "$1" in
+    --exec) what="comment ${2:?comment id}"; prompt="$(python3 "$core" prompt "$pid" --exec "$2")" ;;
+    --check) what="check comments"; prompt="$(python3 "$core" prompt "$pid" --check)" ;;
+    --map) what="map"; prompt="$(python3 "$core" prompt "$pid" --map)" ;;
+    --mockup) what="mock-up ${2:?module id}"; prompt="$(python3 "$core" prompt "$pid" --mockup "$2")" ;;
+    *) echo "unknown option $1" >&2; exit 2 ;;
+esac
+folder="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import projmap_core as c; print(c.project(sys.argv[2]).path)' \
+    "$HOME/.config/taskbar" "$pid")"
+
+if (( print )); then
+    printf 'cwd: %s\n\n%s\n' "$folder" "$prompt"
+    exit 0
+fi
+if ! command -v claude >/dev/null; then
+    notify-send -a "UyanixFlow" "Claude Code" "claude isn't on PATH" || true
+    exit 1
+fi
+exec foot --title "Claude · $pid · $what" -D "$folder" claude "$prompt"

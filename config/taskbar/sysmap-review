@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Review with Claude (System map, Note graph page): a foot window running Claude Code in the
+# arch-linux project (so its CLAUDE.md applies), asked to check one app's features on the machine
+# and suggest what to add. The prompt comes from sysmap_core.review_prompt.
+#
+#   sysmap-review <app-id>            open the terminal
+#   sysmap-review --rules <app-id>    discuss its rules instead (RULES view; id 'everywhere' = house rules)
+#   sysmap-review --print [--rules] <app-id>    only print the prompt (testing)
+#
+# Started through `hyprctl dispatch exec`, whose PATH lacks ~/.local/bin (where claude lives).
+set -euo pipefail
+export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
+
+print=0
+mode=--prompt
+title=review
+while [[ "${1:-}" == --* ]]; do
+    case "$1" in
+        --print) print=1 ;;
+        --rules) mode=--rules-prompt; title=rules ;;
+        *) echo "unknown option $1" >&2; exit 2 ;;
+    esac
+    shift
+done
+id="${1:-}"
+if [[ -z "$id" ]]; then
+    echo "usage: sysmap-review [--print] [--rules] <app-id>" >&2
+    exit 2
+fi
+
+core="$HOME/.config/taskbar/sysmap_core.py"
+prompt="$(python3 "$core" "$mode" "$id")"
+project="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import os, sysmap_core as c; print(os.path.dirname(c.map_dir()))' "$HOME/.config/taskbar")"
+
+if (( print )); then
+    printf 'cwd: %s\n\n%s\n' "$project" "$prompt"
+    exit 0
+fi
+if ! command -v claude >/dev/null; then
+    notify-send -a "System map" "Review with Claude" "claude isn't on PATH" || true
+    exit 1
+fi
+exec foot --title "Claude · $title $id" -D "$project" claude "$prompt"

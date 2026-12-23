@@ -1,0 +1,71 @@
+/* Checklist popover — layered ON TOP of ~/.config/hypr/panels/style.css, which
+   already supplies the card, rows, pills and separators. Only the task-specific
+   bits live here, and they follow the task manager's palette
+   (~/.config/taskbar/style.css): amber = assignment, blue = TODO, and the four
+   deadline states. */
+
+.type-badge {
+  font-size: 9px;
+  font-weight: bold;
+  letter-spacing: 1px;
+  border-radius: 6px;
+  padding: 2px 7px;
+}
+.type-assignment { color: #f5a623; background: rgba(245, 166, 35, 0.16); }
+.type-todo       { color: #7db0ff; background: rgba(125, 176, 255, 0.16); }
+
+.meta { font-size: 11px; color: #9ca3af; }
+.meta.pomo { color: #cfcfcf; }   /* the task's Pomodoro line */
+
+/* deadline state — text only, same four colours as the manager */
+.dl-green  { color: #22c55e; }
+.dl-blue   { color: #7fb0ff; }
+.dl-orange { color: #f5a623; }
+.dl-red    { color: #ef4444; }
+.dl-none   { color: #8b8b8b; }
+
+/* checklist rows: the whole row is the hit target (.row hover comes from the
+   panel stylesheet) */
+.check-mark { font-size: 13px; min-width: 16px; }
+.check-mark.checked   { color: #22c55e; }
+.check-mark.unchecked { color: #8b8b8b; }
+.step-done { color: #7c7c7c; text-decoration: line-through; }
+
+.progress { font-size: 11px; color: #cfcfcf; margin: 2px 2px 0 2px; }
+.hint-dim { font-size: 11px; color: #7c7c7c; }
+.warn     { font-size: 11px; color: #f5a623; }
+
+button.pill.quiet {
+  border-color: rgba(255, 255, 255, 0.10);
+  color: #cfcfcf;
+}
+
+/* description — the gist shown above the checklist, and the in-place editor
+   that replaces the card body. Same palette and the same line grammar as the
+   manager (~/.config/taskbar/style.css); only the sizes are smaller, because
+   this card is 300 px wide. */
+.desc-block {
+  border-left: 2px solid rgba(255, 255, 255, 0.10);
+  padding: 1px 0 1px 8px;
+  margin: 0 2px;
+}
+.desc-text { color: #c8c8c8; font-size: 11px; }
+
+.desc-scroll {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+}
+textview.desc-edit, textview.desc-edit text {
+  background: transparent;
+  color: #ffffff;
+  font-size: 12px;
+  padding: 6px;
+}
+
+/* the Text / • / ☑ line-kind buttons in the editor header */
+button.pill.tiny {
+  padding: 1px 8px;
+  font-size: 11px;
+  min-height: 0;
+}

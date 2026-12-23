@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""pomoctl -- command line over pomodoro_core (the task system's timer).
+
+Used by the Waybar `custom/pomodoro` module (streaming exec + clicks), the
+`custom/todo` right-click, and by hand. Tasks themselves are managed with
+taskctl / the Tasks window.
+
+  pomoctl status                    -> one line: phase, time left, task
+  pomoctl list                      -> the tasks the Pomodoro can run for
+  pomoctl task ID|none              -> associate the Pomodoro with a task
+  pomoctl start [ID]                -> start (or resume); optionally for task ID
+  pomoctl pause|resume|toggle|skip|reset|stop
+  pomoctl toggle selected           -> as toggle; an idle start runs on the task
+                                       selected on the TODO bar
+  pomoctl countdown on|off|toggle   -> bar shows "24:32" instead of "WORK"
+  pomoctl settings [KEY=MIN ...]    -> show / set work short long (minutes),
+                                       long_every (sessions), goal (minutes),
+                                       remind=on|off, remind_after / remind_every
+                                       (minutes), remind_from / remind_until (HH:MM)
+  pomoctl nudge [-v] [--snooze MIN] -> the "no Pomodoro running" reminder check
+                                       (taskbar-tick.service, every minute) /
+                                       snooze it (the notification's right-click)
+  pomoctl stats                     -> today, goal, streak, week, last 14 days
+  pomoctl waybar [--follow]         -> {text,tooltip,class} for custom/pomodoro
+  pomoctl gui                       -> the Tasks window
+"""
+from __future__ import annotations
+
+import json
+import os
+import signal
+import sys
+import time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HERE)
+import pomodoro_core as pomo  # noqa: E402
+from pomodoro_core import Store, core, mmss, hm  # noqa: E402
+
+IC_TOMATO = "🍅"
+IC_BREAK = "☕️"    # ☕ emoji (VS16) -- the Nerd Font cup is wider
+                             # than its cell and swallows the space after it
+IC_PAUSE = ""          # nf-fa-pause
+IC_FIRE = "🔥"
+FILL, EMPTY = "▰", "▱"
+COLOURS = {"work": "#f7768e", "short": "#9ece6a", "long": "#7dcfff"}
+REST_TIMER, REST_STREAK = 5, 2   # seconds per frame of the break cycle
+
+
+def esc(s: str) -> str:
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def pbar(frac: float, n: int = 12) -> str:
+    k = max(0, min(n, round(frac * n)))
+    return FILL * k + EMPTY * (n - k)
+
+
+def days(n: int) -> str:
+    return f"{n} day{'s' if n != 1 else ''}"
+
+
+# --------------------------------------------------------------------------- #
+# waybar                                                                       #
+# --------------------------------------------------------------------------- #
+def waybar_json(s: Store, brief: dict | None = None) -> str:
+    """Hybrid display: work is a quiet "WORK" unless the countdown option is
+    on; paused is the frozen time left; a running break cycles its time left (5 s) and
+    the focus streak (2 s), anchored to the break's start so it opens on the
+    timer; no Pomodoro = empty text, which hides the module and its capsule.
+
+    The two break frames carry different classes (`rest` / `streak`) so the
+    CSS fade restarts on every swap."""
+    v = pomo.view(s)
+    if not v["active"]:
+        return json.dumps({"text": "", "tooltip": "", "class": "idle"})
+    brief = brief or pomo.summary(s)
+    frame = ""
+    if v["state"] == "paused":
+        # no icons on the bar text (2026-12-09): the Waybar ring beside it
+        # (ring.sh pomo) already shows hourglass / cup / pause in the phase
+        # colour. Only the streak frame keeps its 🔥 -- it says something else.
+        # Paused = the frozen time left, grey (2026-12-10; was "PAUSED"): the
+        # ring's ⏸ already says THAT it is paused, the text says WHERE. Shown
+        # even with the countdown option off -- a frozen timer doesn't tick.
+        text = mmss(v["remaining"])
+    elif v["phase"] == "work":
+        text = mmss(v['remaining']) if v['show_countdown'] else 'WORK'
+    else:
+        elapsed = v["duration"] - v["remaining"]
+        if elapsed % (REST_TIMER + REST_STREAK) < REST_TIMER:
+            text, frame = mmss(v['remaining']), "rest"
+        else:
+            # short form on the bar ("🔥 5d", 2026-12-09) so the capsule fits
+            # in a 6-character slot; the tooltip still says "5 days"
+            text, frame = f"{IC_FIRE} {brief['streak']}d", "streak"
+
+    t = v["task"]
+    grey = "<span color='#8b8b8b'>{}</span>".format
+    dots = "●" * v["set_done"] + "○" * max(0, v["set_size"] - v["set_done"])
+    goal = brief["goal"]
+    tip = [f"<b>Pomodoro</b>  {grey(v['state'])}", "",
+           f"<span color='{COLOURS[v['phase']]}'>{v['label']}</span>   "
+           f"{mmss(v['remaining'])} / {mmss(v['duration'])}",
+           pbar(v["progress"]), "",
+           f"Task    {esc(t['title']) if t else esc(v['routine']['title']) + ' (routine)' if v['routine'] else 'none'}",
+           f"Today   {hm(brief['today_seconds'])}"
+           + (f" / {hm(goal)}" if goal else "") + f"  ·  {brief['today_done']} done",
+           f"Streak  {IC_FIRE} {days(brief['streak'])}  {grey('best ' + str(brief['best']))}",
+           f"Set     {dots}  {grey('long break after ' + str(v['set_size']))}", "",
+           grey("click: open  ·  right-click: pause / resume")]
+    # an ARRAY: Waybar adds a "class" string as ONE class name, so "work
+    # running" matched neither `.work` nor `.running` and the capsule never
+    # took its phase colour (found 2026-09-12)
+    cls = [v["phase"], v["state"]] + ([frame] if frame else [])
+    return json.dumps({"text": text, "tooltip": "\n".join(tip), "class": cls})
+
+
+def save_ring_tip(out: str) -> None:
+    """The Waybar Pomodoro ring (an image module, waybar/scripts/ring.sh pomo) shows this
+    module's card as its tooltip (2026-12-10): one line, newlines as &#10; -- the format of
+    waybar/scripts/_domain-lib.sh tip_save. Best effort; never breaks the stream."""
+    try:
+        tip = json.loads(out).get("tooltip") or ""
+        d = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "waybar-rings")
+        os.makedirs(d, exist_ok=True)
+        tmp = os.path.join(d, f".pomo.{os.getpid()}.tip")
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(tip.replace("\n", "&#10;"))
+        os.replace(tmp, os.path.join(d, "pomo.tip"))
+    except (OSError, ValueError):
+        pass
+
+
+RING_SIGNAL = 19     # waybar config.jsonc image#ring-pomo "signal"
+
+
+def poke_ring(parent: int) -> None:
+    """Refresh the Waybar Pomodoro ring now (2026-12-10): it polls every 5 s, so it showed,
+    paused and hid up to 5 s after this text. Only when the parent really is Waybar: run from
+    a terminal the parent is a shell, which SIGRTMIN+n would kill. Best effort."""
+    try:
+        with open(f"/proc/{parent}/comm", encoding="utf-8") as fh:
+            if fh.read().strip() != "waybar":
+                return
+        os.kill(parent, signal.SIGRTMIN + RING_SIGNAL)
+    except (OSError, ValueError):
+        pass
+
+
+def follow() -> None:
+    """Streaming mode for Waybar: ONE long-lived process instead of a Python
+    start every second. Prints a line only when the text changes, notices
+    store writes within 250 ms by mtime, applies a due phase change, and exits
+    once Waybar is gone. The streak is re-read only when the log changes."""
+    parent = os.getppid()
+    last_m, last_out, last_emit = object(), None, 0.0
+    last_ring = None                                 # poke_ring() on a state change
+    s = brief = None
+    brief_key = None
+    while True:
+        if os.getppid() != parent:
+            return                                   # Waybar exited
+        try:
+            m = core.STORE.stat().st_mtime_ns
+        except OSError:
+            m = None
+        if m != last_m or s is None:
+            last_m, s = m, Store()
+        if pomo.view(s)["due"]:
+            with Store().locked() as locked:         # re-checked under the lock
+                pomo.sync(locked)
+            s = Store()
+        try:
+            lm = pomo.LOG.stat().st_mtime_ns
+        except OSError:
+            lm = None
+        key = (lm, m, pomo.today())
+        if key != brief_key:
+            brief, brief_key = pomo.summary(s), key
+        out = waybar_json(s, brief)
+        mono = time.monotonic()
+        # re-print an unchanged line every 5 s: a quiet stream would otherwise
+        # never write, and never find out that Waybar closed the pipe
+        if out != last_out or mono - last_emit > 5:
+            try:
+                print(out, flush=True)
+            except (BrokenPipeError, OSError):
+                os._exit(0)
+            if out != last_out:
+                save_ring_tip(out)
+                # the ring follows the STATE (shown / phase / paused), not every second
+                d = json.loads(out)
+                ring_key = (bool(d["text"]), d["class"] if isinstance(d["class"], str)
+                            else tuple(c for c in d["class"] if c not in ("rest", "streak")))
+                if ring_key != last_ring:
+                    if last_ring is not None:
+                        poke_ring(parent)
+                    last_ring = ring_key
+            last_out, last_emit = out, mono
+        # wake just after the next wall-clock second
+        time.sleep(min(0.25, 1.0 - time.time() % 1.0 + 0.01))
+
+
+# --------------------------------------------------------------------------- #
+def cmd_stats() -> None:
+    s = Store()
+    b = pomo.summary(s)
+    totals = pomo.daily_totals()
+    print(f"today   {hm(b['today_seconds'])}"
+          + (f" / {hm(b['goal'])}" if b["goal"] else "") + f"  ({b['today_done']} done)")
+    print(f"streak  {days(b['streak'])}  (best {b['best']})")
+    print(f"week    {hm(b['week_seconds'])}")
+    print(f"avg     {hm(b['avg_seconds'])}/day over {days(b['avg_span'])}")
+    print("last 14 days:")
+    for d, sec in pomo.series(totals, 14):
+        mark = "✓" if b["goal"] and sec >= b["goal"] else " "
+        print(f"  {d:%a %d %b}  {mark} {hm(sec):>8}  {'█' * int(sec // 600)}")
+    top = pomo.by_task(days=7)
+    if top:
+        print("top tasks, 7 days:")
+        for title, sec in top[:6]:
+            print(f"  {hm(sec):>8}  {title}")
+
+
+def cmd_settings(args: list[str]) -> None:
+    if args:
+        kw = {}
+        for a in args:
+            k, _, v = a.partition("=")
+            if k in ("show_countdown", "remind"):
+                kw[k] = v.lower() in ("1", "on", "true", "yes")
+            elif k in ("remind_from", "remind_until"):      # clock time: 8, 8:30, 22:00
+                h, _, m = v.partition(":")
+                kw[k] = int(h) * 60 + int(m or 0)
+            elif k == "long_every":
+                kw[k] = int(v)
+            else:
+                kw[k] = int(round(float(v) * 60))     # minutes on the CLI
+        with Store().locked() as s:
+            pomo.set_settings(s, **kw)
+    st = pomo.settings(Store())
+    print(f"work {st['work'] // 60}m  short {st['short'] // 60}m  long {st['long'] // 60}m"
+          f"  long_every {st['long_every']}  goal {hm(st['goal'])}"
+          f"  show_countdown {'on' if st['show_countdown'] else 'off'}")
+    import nudge
+    print(f"remind {'on' if st['remind'] else 'off'}  after {st['remind_after'] // 60}m"
+          f"  every {st['remind_every'] // 60}m  from {nudge.hm12(st['remind_from'])}"
+          f"  until {nudge.hm12(st['remind_until'])}")
+
+
+def main() -> None:
+    import argparse
+
+    p = argparse.ArgumentParser(prog="pomoctl")
+    p.add_argument("op", choices=["status", "list", "task", "start", "pause",
+                                  "resume", "toggle", "skip", "reset", "stop",
+                                  "countdown", "settings", "stats", "waybar", "gui",
+                                  "nudge"])
+    p.add_argument("arg", nargs="*", help="task id / none, on|off|toggle, KEY=MIN")
+    p.add_argument("--follow", action="store_true",
+                   help="waybar: stream a line per change (continuous module)")
+    p.add_argument("--snooze", type=int, metavar="MIN", help="nudge: quiet for MIN minutes")
+    p.add_argument("-v", "--verbose", action="store_true", help="nudge: say what the check decided")
+    a = p.parse_args()
+    arg = a.arg[0] if a.arg else None
+
+    try:
+        if a.op == "waybar":
+            follow() if a.follow else print(waybar_json(Store()))
+        elif a.op == "stats":
+            cmd_stats()
+        elif a.op == "nudge":
+            import nudge
+            if a.snooze:
+                nudge.snooze(a.snooze)
+            else:
+                result = nudge.check()
+                if a.verbose:
+                    print(result)
+        elif a.op == "settings":
+            cmd_settings(a.arg)
+        elif a.op == "status":
+            v = pomo.view(Store())
+            if not v["active"]:
+                print("idle" + (f"  ·  task: {v['task']['title']}" if v["task"] else
+                                f"  ·  routine: {v['routine']['title']}" if v["routine"] else ""))
+            else:
+                t = v["task"]
+                print(f"{v['label']}  {mmss(v['remaining'])}  ({v['state']})"
+                      f"  ·  set {v['set_done']}/{v['set_size']}"
+                      + (f"  ·  {t['title']} (🍅 {v['sessions']})" if t else
+                         f"  ·  routine: {v['routine']['title']}" if v["routine"] else ""))
+        elif a.op == "list":
+            s = Store()
+            cur = pomo.task(s)
+            for t in pomo.tasks(s):
+                mark = "*" if cur and cur["id"] == t["id"] else " "
+                print(f"{mark} {t['id']}  {t['type']:10}  🍅{t.get('pomodoros') or 0:<3} "
+                      f"{t['title'][:36]}")
+        elif a.op == "gui":
+            import subprocess
+            subprocess.Popen([os.path.join(HERE, "dashboard"), "--page", "tasks"], start_new_session=True)
+        else:
+            with Store().locked() as s:
+                if a.op == "task":
+                    pomo.set_task(s, arg)
+                elif a.op == "start":
+                    pomo.start(s, arg)
+                elif a.op == "toggle":
+                    pomo.toggle(s, selected=arg == "selected")
+                elif a.op == "countdown":
+                    cur = pomo.settings(s)["show_countdown"]
+                    pomo.set_countdown(s, {"on": True, "off": False}.get(arg, not cur))
+                else:
+                    getattr(pomo, a.op)(s)      # pause resume skip reset stop
+    except (KeyError, ValueError) as exc:
+        print(f"pomoctl: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

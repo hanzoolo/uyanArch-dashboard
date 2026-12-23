@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# UyanixFlow (SUPER+P): the project workflow board (projmap.py). Single instance.
+#   --toggle   close it instead when it is the focused window
+# setsid: survives the caller (Waybar, a keybind). cairo: keep the NVIDIA driver out of a long-running GTK window.
+GSK_RENDERER=cairo exec setsid -f python3 "$(dirname "$(readlink -f "$0")")/projmap.py" "$@" \
+    >>"${XDG_CACHE_HOME:-$HOME/.cache}/projmap.log" 2>&1

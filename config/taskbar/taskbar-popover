@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Open the quick checklist popover for the SELECTED task (Waybar custom/todo
+# left-click). Same contract as ~/.config/hypr/panels/launch:
+#
+#   - clicking the capsule again closes an open popover (toggle, SIGTERM = fade)
+#   - a fast double-click is ignored (debounced)
+#   - gtk4-layer-shell must be preloaded before libwayland when driven from
+#     Python; without it the card falls back to a normal floating window
+#
+# The full manager is a button inside the popover (and `taskctl gui`).
+set -euo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+script="$here/popover.py"
+
+stamp="${XDG_RUNTIME_DIR:-/tmp}/taskbar-popover.last"
+now=$(date +%s%3N)
+last=0
+[ -f "$stamp" ] && read -r last < "$stamp" || true
+printf '%s\n' "$now" > "$stamp"
+[ "$(( now - last ))" -lt 700 ] && exit 0
+
+# already open -> toggle it shut
+if pkill -f "python3 $script"; then
+    exit 0
+fi
+
+preload=/usr/lib/libgtk4-layer-shell.so
+[ -e "$preload" ] && export LD_PRELOAD="$preload"
+exec python3 "$script"
